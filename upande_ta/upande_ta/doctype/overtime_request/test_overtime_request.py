@@ -425,7 +425,9 @@ class IntegrationTestOvertimeRequest(_TestCase):
 	def test_a_draft_already_holds_the_week(self):
 		"""Refused on save, not on approval: the draft is enough."""
 		self._request("Week", week="Week 12", week_year=2031)
-		self._refused_this_week("Single Day", overtime_date="2031-03-21")
+		# Wednesday: Week 12 (17-23 March) is cut at a payroll period starting on
+		# the 21st, so the 21st itself would fall in the next period's week
+		self._refused_this_week("Single Day", overtime_date="2031-03-19")
 
 	def test_a_request_in_the_next_week_is_fine(self):
 		self._request("Single Day", overtime_date="2031-03-07")  # Friday, week 10

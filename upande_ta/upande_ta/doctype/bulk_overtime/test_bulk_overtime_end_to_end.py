@@ -345,6 +345,18 @@ class IntegrationTestBulkOvertimeEndToEnd(_TestCase):
 		self.addCleanup(self._rollback_to_savepoint)
 		# most tests submit a batch directly; approval has its own tests below
 		frappe.db.set_single_value("Biometric Setting", "limit_overtime_approval", 1)
+		# The fixture's week has working days with no attendance (and a Present
+		# day with no hours), which swapped_rest_days reads as the rest day
+		# moved, so the rest day worked here would pay as a working day. These
+		# tests are about the rest of the chain; the swap has its own tests in
+		# test_bulk_overtime.TestSwappedRestDays.
+		from unittest.mock import patch
+
+		from upande_ta.upande_ta.doctype.bulk_overtime.bulk_overtime import BulkOvertime
+
+		no_swaps = patch.object(BulkOvertime, "swapped_rest_days", return_value={})
+		no_swaps.start()
+		self.addCleanup(no_swaps.stop)
 
 	def _rollback_to_savepoint(self):
 		try:
@@ -505,6 +517,8 @@ class IntegrationTestBulkOvertimeEndToEnd(_TestCase):
 		from upande_ta.upande_ta.doctype.bulk_overtime.bulk_overtime import weekly_base_hours
 
 		settings = frappe.get_single("Biometric Setting")
+		# a bare site has no device server set, which the form requires
+		settings.flags.ignore_mandatory = True
 		before = (settings.enable_weekly_overtime, [r.as_dict() for r in settings.weekly_overtime_companies])
 		try:
 			settings.enable_weekly_overtime = 1
@@ -518,6 +532,7 @@ class IntegrationTestBulkOvertimeEndToEnd(_TestCase):
 			self.assertEqual(weekly_base_hours(self.company), 0)
 		finally:
 			settings.reload()
+			settings.flags.ignore_mandatory = True
 			settings.enable_weekly_overtime = before[0]
 			settings.set(
 				"weekly_overtime_companies",
@@ -1134,6 +1149,9 @@ class IntegrationTestBulkOvertimeEndToEnd(_TestCase):
 		).db_insert()
 
 	def test_a_company_ticked_for_approval_cannot_submit_directly(self):
+		if not frappe.model.workflow.get_workflow_name("Bulk Overtime"):
+			# the gate is the workflow's; a site without one submits directly
+			self.skipTest("no active Bulk Overtime workflow on this site")
 		self.allow_editing(needs_approval=1)
 		self.make_request({self.working_day: 2})
 		doc = self.make_bulk_overtime()
