@@ -307,6 +307,10 @@ class IntegrationTestAbsentMarking(IntegrationTestCase):
 	def test_late_checkin_replaces_the_absent_instead_of_being_skipped(self):
 		"""The scan arrives after the day was marked Absent — stock ERPNext
 		flags such a log `skip_auto_attendance` and loses it for good."""
+		# HRMS's pass reads assignments only; without the absentee's own it
+		# would take the company's, which may have the day off (a weekend on
+		# _Test Company's list) and leave the scans unprocessed.
+		self._holiday_list_assignment("Employee", self.absentee, WORK_HOLIDAY_LIST)
 		self._run()
 		absent = frappe.db.get_value(
 			"Attendance",
@@ -368,11 +372,18 @@ class IntegrationTestAbsentMarking(IntegrationTestCase):
 		has no weekly_off rows at all. Reading it as the employee's rest days
 		would mark everyone without their own list Absent on their week off.
 		"""
+		from unittest.mock import patch
+
 		company_default = frappe.db.get_value("Company", self.company, "default_holiday_list")
 		frappe.db.set_value("Employee", self.absentee, "holiday_list", None)
 		frappe.db.set_value("Company", self.company, "default_holiday_list", WORK_HOLIDAY_LIST)
 		try:
-			summary = self._run()
+			# No assignments, the absentee's own or the company's (a site may
+			# give the company one with weekends off): only the default is left.
+			with patch(
+				"upande_ta.upande_ta.api.absent_marking._assigned_holiday_list", return_value=None
+			):
+				summary = self._run()
 
 			self.assertIsNone(self._status(self.absentee))
 			self.assertEqual(self._window(summary)["no_week_off_list"], 1)
