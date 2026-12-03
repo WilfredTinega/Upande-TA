@@ -15,6 +15,8 @@ from frappe.utils import (
 )
 from frappe.utils.user import get_users_with_role
 
+from upande_ta.upande_ta import gate_pass_attendance
+
 # Roles that may action any stage on anyone's behalf, and that bypass the
 # per-document approver check in validate_actor().
 APPROVAL_ROLES = {"HR Manager", "Group HR Manager", "System Manager"}
@@ -65,6 +67,14 @@ class GatePass(Document):
 	def on_submit(self):
 		if self.workflow_state == "Approved":
 			self.notify_gate()
+			gate_pass_attendance.on_gate_pass_change(self)
+
+	def on_update_after_submit(self):
+		# The gate officer recorded or changed the actual time out.
+		gate_pass_attendance.on_gate_pass_change(self)
+
+	def on_cancel(self):
+		gate_pass_attendance.on_gate_pass_cancel(self)
 
 	def before_update_after_submit(self):
 		# The gate officer fills actual_time_out / actual_time_in after the

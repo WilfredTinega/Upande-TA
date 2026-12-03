@@ -36,6 +36,7 @@ def _steps():
 		resync_scheduled_jobs,
 	)
 	from upande_ta.upande_ta.doctype.bulk_overtime.bulk_overtime import ensure_overtime_setup
+	from upande_ta.upande_ta.gate_pass_attendance import ensure_gate_pass_checkin_field
 	from upande_ta.upande_ta.overrides.leave_type import ensure_abbreviation_field
 	from upande_ta.upande_ta.overrides.monthly_attendance_sheet import disable_prepared_report
 	from upande_ta.upande_ta.overrides.stock_entry import ensure_biometric_stock_entry_fields
@@ -63,6 +64,7 @@ def _steps():
 		("disable_prepared_report", disable_prepared_report),
 		("ensure_biometric_stock_entry_fields", ensure_biometric_stock_entry_fields),
 		("ensure_overtime_setup", ensure_overtime_setup),
+		("ensure_gate_pass_checkin_field", ensure_gate_pass_checkin_field),
 		# 4. This app's own orphan sweep. It keeps anything shipped as a file
 		#    under the module folder, which now includes the workspace.
 		("remove_orphans", remove_orphans),

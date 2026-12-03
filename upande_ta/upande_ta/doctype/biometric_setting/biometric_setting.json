@@ -85,6 +85,11 @@
   "absent_preview_date",
   "absent_preview",
   "absent_run_now",
+  "gate_pass_attendance_section",
+  "gate_pass_ends_workday",
+  "gate_pass_no_clock_in_present",
+  "gate_pass_attendance_column",
+  "gate_pass_end_of_day_types",
   "attendance_request_section",
   "attendance_request_approvers",
   "overtime_edit_section",
@@ -629,6 +634,38 @@
    "label": "Mark Absentees Now"
   },
   {
+   "collapsible": 1,
+   "fieldname": "gate_pass_attendance_section",
+   "fieldtype": "Section Break",
+   "label": "Gate Pass Attendance"
+  },
+  {
+   "default": "0",
+   "fieldname": "gate_pass_ends_workday",
+   "fieldtype": "Check",
+   "label": "Gate Pass Ends the Workday",
+   "description": "An approved Gate Pass that does not return the same day marks the day Present, clears Early Exit and records a clock-out at the gate's Actual Time Out (else the approved Time Out), never later than the shift's end. Off: Gate Passes do not touch Attendance or Employee Checkin."
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.gate_pass_ends_workday",
+   "fieldname": "gate_pass_no_clock_in_present",
+   "fieldtype": "Check",
+   "label": "Mark Present Without a Clock-In",
+   "description": "Also mark the day Present when the employee has no clock-in at all that day. Off: such a day is left to auto attendance and no clock-out is created."
+  },
+  {
+   "fieldname": "gate_pass_attendance_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_ends_workday",
+   "fieldname": "gate_pass_end_of_day_types",
+   "fieldtype": "Small Text",
+   "label": "Pass Types",
+   "description": "Gate Pass types this applies to, one per line (Official, Personal, Medical, Emergency). Leave blank for all types."
+  },
+  {
    "default": "1",
    "fieldname": "auto_supersede_absent",
    "fieldtype": "Check",
@@ -834,7 +871,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-14 13:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Biometric Setting",

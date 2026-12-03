@@ -117,6 +117,13 @@ def _set_log_type(checkin_name, log_type, context):
 		return False
 
 
+def _is_gate_pass_checkin(scan):
+	"""The clock-out an approved end-of-day Gate Pass created (gate_pass_attendance)."""
+	from upande_ta.upande_ta.gate_pass_attendance import DEVICE_ID
+
+	return scan.get("device_id") == DEVICE_ID
+
+
 def _flip_to_out(checkin_name):
 	return _set_log_type(checkin_name, "OUT", "close-open-in")
 
@@ -149,7 +156,11 @@ def normalize_checkin_directions(target_date=None, days=7, hours=0):
 	applied, and a night worker's scans either side of midnight stay in one
 	window. A scan with no shift resolved falls back to its calendar day, with
 	an early-morning scan pulled back to the previous day only for employees on
-	an overnight Shift Type."""
+	an overnight Shift Type.
+
+	A Gate Pass clock-out (device_id "GATE PASS") is never relabelled. It still
+	counts as the OUT that closes its window, so a day it closes is not "closed"
+	again by flipping an earlier device scan."""
 	# Lookback is days + hours, set on Biometric Setting. Both zero means the
 	# setting was never filled in, so fall back to a day rather than a
 	# zero-width window that would silently do nothing.
@@ -176,7 +187,7 @@ def normalize_checkin_directions(target_date=None, days=7, hours=0):
 		},
 		fields=[
 			"name", "employee", "time", "log_type",
-			"shift", "shift_actual_start",
+			"shift", "shift_actual_start", "device_id",
 		],
 		order_by="employee asc, time asc",
 	)
@@ -235,7 +246,7 @@ def normalize_checkin_directions(target_date=None, days=7, hours=0):
 
 		# Pass 1 — close a day that never closed.
 		last_scan = scans[-1]
-		if (last_scan.log_type or "") == "IN":
+		if (last_scan.log_type or "") == "IN" and not _is_gate_pass_checkin(last_scan):
 			needed = True
 			if _flip_to_out(last_scan.name):
 				last_scan.log_type = "OUT"
@@ -245,7 +256,7 @@ def normalize_checkin_directions(target_date=None, days=7, hours=0):
 		# opens it, so a day that already has an IN somewhere is left alone.
 		if not any((s.log_type or "") == "IN" for s in scans):
 			first_scan = scans[0]
-			if (first_scan.log_type or "") == "OUT":
+			if (first_scan.log_type or "") == "OUT" and not _is_gate_pass_checkin(first_scan):
 				needed = True
 				if _flip_to_in(first_scan.name):
 					first_scan.log_type = "IN"

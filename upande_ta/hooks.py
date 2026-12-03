@@ -122,6 +122,11 @@ doc_events = {
 		"after_insert": "upande_ta.upande_ta.overrides.apps_screen.on_desktop_icon_insert",
 	},
 	"Employee Checkin": {"validate": "upande_ta.upande_ta.overrides.employee_checkin.prevent_duplicate"},
+	# An approved end-of-day Gate Pass makes the day Present (Biometric Setting switch).
+	"Attendance": {
+		"validate": "upande_ta.upande_ta.gate_pass_attendance.on_attendance_validate",
+		"after_insert": "upande_ta.upande_ta.gate_pass_attendance.on_attendance_after_insert",
+	},
 	"Employee": {
 		"before_save": "upande_ta.upande_ta.overrides.employee.set_attendance_device_id",
 		"after_insert": "upande_ta.upande_ta.overrides.employee.set_attendance_device_id",

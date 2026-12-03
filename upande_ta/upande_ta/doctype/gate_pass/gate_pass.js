@@ -81,37 +81,45 @@ frappe.ui.form.on("Gate Pass", {
 		if (frm.doc.docstatus !== 1 || frm.doc.returned || !may_record) return;
 		if (frm.doc.workflow_state !== "Approved") return;
 
-		frm.add_custom_button(__("Record Return"), () => {
+		// A pass that does not return the same day has no return to record: the
+		// gate only records when the employee left.
+		const returning = !!frm.doc.returning_same_day;
+		const label = returning ? __("Record Return") : __("Record Exit");
+
+		frm.add_custom_button(label, () => {
+			const fields = [
+				{
+					fieldname: "actual_time_out",
+					fieldtype: "Time",
+					label: __("Actual Time Out"),
+					default: frm.doc.actual_time_out || frm.doc.time_out,
+					reqd: 1,
+				},
+			];
+			if (returning) {
+				fields.push({
+					fieldname: "actual_time_in",
+					fieldtype: "Time",
+					label: __("Actual Time In"),
+					default: frappe.datetime.now_time(),
+					reqd: 1,
+				});
+			}
+
 			frappe.prompt(
-				[
-					{
-						fieldname: "actual_time_out",
-						fieldtype: "Time",
-						label: __("Actual Time Out"),
-						default: frm.doc.actual_time_out || frm.doc.time_out,
-						reqd: 1,
-					},
-					{
-						fieldname: "actual_time_in",
-						fieldtype: "Time",
-						label: __("Actual Time In"),
-						default: frappe.datetime.now_time(),
-						reqd: 1,
-					},
-				],
+				fields,
 				(values) => {
+					const fieldname = { actual_time_out: values.actual_time_out };
+					if (returning) fieldname.actual_time_in = values.actual_time_in;
 					frappe
 						.xcall("frappe.client.set_value", {
 							doctype: frm.doc.doctype,
 							name: frm.doc.name,
-							fieldname: {
-								actual_time_out: values.actual_time_out,
-								actual_time_in: values.actual_time_in,
-							},
+							fieldname,
 						})
 						.then(() => frm.reload_doc());
 				},
-				__("Record Return"),
+				label,
 				__("Save")
 			);
 		});
