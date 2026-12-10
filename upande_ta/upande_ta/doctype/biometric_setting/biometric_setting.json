@@ -81,6 +81,7 @@
   "absent_batch_size",
   "absent_shift_scope",
   "absent_skip_when_no_device_activity",
+  "absent_week_off_needs_work",
   "absent_marking_column_actions",
   "absent_preview_date",
   "absent_preview",
@@ -642,6 +643,13 @@
    "label": "Skip When No Device Activity"
   },
   {
+   "default": "1",
+   "depends_on": "eval:doc.enable_absent",
+   "fieldname": "absent_week_off_needs_work",
+   "fieldtype": "Check",
+   "label": "Mark Week Off Absent After 6 Absent Days"
+  },
+  {
    "default": "31",
    "depends_on": "eval:doc.enable_absent",
    "fieldname": "absent_max_lookback_days",
@@ -755,24 +763,24 @@
   },
   {
    "default": "0",
+   "description": "On the Monthly Attendance Sheet",
    "fieldname": "disable_week_off_change",
    "fieldtype": "Check",
-   "label": "Disable Week Off Change",
-   "description": "On the Monthly Attendance Sheet"
+   "label": "Disable Week Off Change"
   },
   {
    "default": "0",
+   "description": "On the Monthly Attendance Sheet",
    "fieldname": "disable_shift_change",
    "fieldtype": "Check",
-   "label": "Disable Shift Change",
-   "description": "On the Monthly Attendance Sheet"
+   "label": "Disable Shift Change"
   },
   {
    "default": "0",
+   "description": "On the Monthly Attendance Sheet",
    "fieldname": "group_by_greenhouse",
    "fieldtype": "Check",
-   "label": "Group by Greenhouse",
-   "description": "On the Monthly Attendance Sheet"
+   "label": "Group by Greenhouse"
   },
   {
    "default": "1",
@@ -834,7 +842,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-14 13:00:00.000000",
+ "modified": "2026-12-10 20:24:07.498616",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Biometric Setting",

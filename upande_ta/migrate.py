@@ -76,6 +76,9 @@ def _steps():
 		("compose_shift_attendance_sidebar", compose_shift_attendance_sidebar),
 		# the Upande TA sidebar then shows the very same list
 		("mirror_ta_sidebar", mirror_ta_sidebar),
+		# Frappe 16.51+ draws these from the module Sidebar, not Workspace
+		# Sidebar: the same layout goes on as a site layer there
+		("compose_module_sidebars", compose_module_sidebars),
 		("compose_shift_attendance_workspace", compose_shift_attendance_workspace),
 		("hide_ta_desktop_icon", hide_ta_desktop_icon),
 		# Last of all: Frappe's own duplicate-icon sweep has already run by now,
@@ -623,6 +626,75 @@ def mirror_ta_sidebar():
 		frappe.flags.in_import = in_import
 
 	print(f"{APP_NAME}: laid out the '{_TA_SIDEBAR}' sidebar like '{_HR_SHIFT_SIDEBAR}' ({len(rows)} rows)")
+
+
+# What Frappe 16.51+ names a sidebar row by (`sidebar.item_key`): a row sent
+# with these columns refers to the item already there instead of adding one.
+_SIDEBAR_IDENTITY = ("key", "type", "link_type", "link_to", "url", "filters", "route", "label")
+
+
+def module_sidebar_arrangement(base, home, item_key) -> list:
+	"""The rows a site layer of a Frappe 16.51+ module Sidebar is saved with,
+	so it shows :data:`_SIDEBAR_LAYOUT` over ``base`` (the items the sidebar
+	ships): its rows first, flat and in order, Home opening ``home``; the
+	links ``base`` has besides, after them; its sections and the dropped rows
+	hidden. ``item_key`` is Frappe's identity of a sidebar row."""
+	flat = {"child": 0, "indent": 0, "collapsible": 0, "keep_closed": 0, "hidden": 0}
+
+	def reference(item, **values):
+		row = {f: item.get(f) for f in _SIDEBAR_IDENTITY if item.get(f)}
+		row.update(values)
+		return row
+
+	shipped = {item_key(item): item for item in base}
+	rows, placed = [], set()
+	for spec in _SIDEBAR_LAYOUT:
+		if not _link_target_exists(spec):
+			continue
+		spec = dict(spec)
+		if spec.get("link_type") == "Workspace" and spec.get("link_to") == _HR_SHIFT_SIDEBAR:
+			spec["link_to"] = home
+		key = item_key(spec)
+		if key in placed:
+			continue
+		placed.add(key)
+		if key in shipped:
+			row = reference(shipped[key], **flat)
+			row.update({f: spec[f] for f in ("label", "icon") if spec.get(f)})
+		else:
+			row = {"added": 1, **flat, **{f: spec[f] for f in _SIDEBAR_ITEM_FIELDS if spec.get(f)}}
+		rows.append(row)
+
+	for key, item in shipped.items():
+		if key in placed:
+			continue
+		placed.add(key)
+		if item.get("type", "Link") == "Link" and _sidebar_item_key(item) not in _SIDEBAR_DROP:
+			rows.append(reference(item, **flat))
+		else:
+			rows.append(reference(item, hidden=1))
+	return rows
+
+
+def compose_module_sidebars():
+	"""Frappe 16.51+ splits HRMS into navigation modules, each drawn from its
+	module Sidebar, and no longer reads the Workspace Sidebar laid out above.
+	The same layout is saved there as the site layer, through Frappe's own
+	API, so it survives HRMS shipping its sidebar again."""
+	if not frappe.db.exists("DocType", "Custom Sidebar"):
+		return
+	try:
+		from frappe.desk.doctype.custom_sidebar.custom_sidebar import save_sidebar_layer
+		from frappe.desk.doctype.sidebar.sidebar import item_key
+	except ImportError:
+		return
+
+	for sidebar, home in ((_HR_SHIFT_SIDEBAR, _HR_SHIFT_SIDEBAR), (_TA_SIDEBAR, _TA_SIDEBAR)):
+		if not frappe.db.exists("Sidebar", sidebar):
+			continue
+		base = [item.as_dict() for item in frappe.get_doc("Sidebar", sidebar).items]
+		save_sidebar_layer(sidebar, "site", module_sidebar_arrangement(base, home, item_key))
+		print(f"{APP_NAME}: laid out the '{sidebar}' module sidebar")
 
 
 # The workspace page itself, as opposed to its sidebar. HRMS puts an

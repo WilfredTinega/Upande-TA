@@ -122,7 +122,10 @@ class ExchangeCheckin(Document):
 	def after_insert(self):
 		if self.flags.from_sync:
 			return
-		if self.home_instance and self.home_instance == exchange.my_code():
-			# one of our own employees: their attendance here counts it too
-			exchange.link_employee_checkin(self.name, exchange.make_employee_checkin_quietly(self))
+		payroll_number = exchange.checkin_payrolls(self).get(exchange.my_code())
+		if payroll_number:
+			# on our payroll: their attendance here counts it too
+			exchange.link_employee_checkin(
+				self.name, exchange.make_employee_checkin_quietly(self, payroll_number)
+			)
 		exchange.queue_sync(self)

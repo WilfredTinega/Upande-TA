@@ -244,6 +244,39 @@ class IntegrationTestAbsentMarking(IntegrationTestCase):
 		self.assertIsNone(self._status(self.rester))
 		self.assertEqual(self._window(self._run())["rest_day"], 1)
 
+	def _absent_week_before(self, employee, worked_day=None):
+		"""Submitted Absent on each of the six days before the rest day, with
+		`worked_day` (an offset 1..6 back) Present instead."""
+		from hrms.hr.doctype.attendance.attendance import mark_attendance
+
+		for back in range(1, 7):
+			status = "Present" if back == worked_day else "Absent"
+			mark_attendance(employee, add_days(self.day, -back), status, SHIFT)
+
+	def test_week_off_after_six_absent_days_is_marked_absent(self):
+		self._absent_week_before(self.rester)
+
+		window = self._window(self._run(absent_week_off_needs_work=1))
+
+		self.assertEqual(self._status(self.rester), "Absent")
+		self.assertIn(self.rester, window["marked_employees"])
+		self.assertEqual(window["week_off_not_earned"], 1)
+
+	def test_week_off_is_kept_when_the_setting_is_off(self):
+		self._absent_week_before(self.rester)
+
+		self._run(absent_week_off_needs_work=0)
+
+		self.assertIsNone(self._status(self.rester))
+
+	def test_one_day_worked_earns_the_week_off(self):
+		self._absent_week_before(self.rester, worked_day=3)
+
+		window = self._window(self._run(absent_week_off_needs_work=1))
+
+		self.assertIsNone(self._status(self.rester))
+		self.assertEqual(window["week_off_not_earned"], 0)
+
 	def test_window_is_not_due_before_the_grace_period_elapses(self):
 		one_minute_early = self.due_at - timedelta(minutes=1)
 

@@ -22,19 +22,17 @@ class ExchangeEmployee(Document):
 		self.device_pin = (self.device_pin or "").strip() or None
 		if self.flags.from_sync:
 			return
-		if not exchange.is_own(self):
-			# received from where it was made: only the local fields (company
-			# here, PIN, devices) are edited on this instance
-			self.validate_device_pin()
-			return
-
-		if not self.source_instance:
-			self.source_instance = exchange.my_code() or None
-		if not self.origin_id and self.source_instance:
-			self.origin_id = f"{self.source_instance}:{self.name}"
+		if exchange.is_own(self):
+			if not self.source_instance:
+				self.source_instance = exchange.my_code() or None
+			if not self.origin_id and self.source_instance:
+				self.origin_id = f"{self.source_instance}:{self.name}"
 
 		self.home_instance = (self.home_instance or "").strip().upper()
-		exchange.get_instance(self.home_instance)
+		if exchange.is_own(self) or self.home_instance != exchange.my_code():
+			# one received from elsewhere may be on our own payroll
+			exchange.get_instance(self.home_instance)
+		self.validate_payrolls()
 		self.validate_one_per_payroll_number()
 		if self.needs_fetch():
 			self.fetch_quietly()
@@ -53,6 +51,27 @@ class ExchangeEmployee(Document):
 			exchange.queue_sync(self)
 
 	# ──────────────────────────────────────────────────────────────────
+
+	def validate_payrolls(self):
+		"""One row per instance the person is also on the payroll of, other
+		than their home; each row shows that instance's company."""
+		seen = {self.home_instance}
+		companies = {row.instance_code: row.company for row in exchange.instances()}
+		for row in self.payrolls:
+			row.instance = (row.instance or "").strip().upper()
+			row.payroll_number = (row.payroll_number or "").strip()
+			if row.instance in seen:
+				frappe.throw(
+					_("Row #{0}: {1} is already in the Payrolls table or is the Home Instance.").format(
+						row.idx, frappe.bold(row.instance)
+					)
+				)
+			seen.add(row.instance)
+			if row.instance != exchange.my_code():
+				exchange.get_instance(row.instance)
+			row.company = companies.get(row.instance) or (
+				frappe.defaults.get_global_default("company") if row.instance == exchange.my_code() else None
+			)
 
 	def validate_one_per_payroll_number(self):
 		"""One record per home and payroll number, whether they are on the
@@ -77,6 +96,9 @@ class ExchangeEmployee(Document):
 
 	def needs_fetch(self) -> bool:
 		if self.flags.from_refresh or not (self.home_instance and self.payroll_number):
+			return False
+		if self.home_instance == exchange.my_code():
+			# home is here: nothing to fetch from another instance
 			return False
 		if self.link_status != "Linked":
 			return True

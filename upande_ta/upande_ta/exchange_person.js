@@ -52,30 +52,13 @@
 					"orange",
 				);
 			}
-			const my_code = (frm.doc.__onload || {}).my_code;
-			const received = !!(
-				frm.doc.source_instance &&
-				my_code &&
-				frm.doc.source_instance !== my_code
-			);
+			const home_is_here = frm.doc.home_instance === (frm.doc.__onload || {}).my_code;
 			["fetch_from_home", "get_home_templates"].forEach((f) =>
 				frm.toggle_display(
 					f,
-					!received && !!(frm.doc.home_instance && frm.doc.payroll_number),
+					!home_is_here && !!(frm.doc.home_instance && frm.doc.payroll_number),
 				),
 			);
-			["home_instance", "payroll_number", "status", "program_start", "program_end"]
-				.filter((f) => frm.fields_dict[f])
-				.forEach((f) => frm.set_df_property(f, "read_only", received ? 1 : 0));
-			if (received) {
-				frm.set_intro(
-					__(
-						"Made on {0}: their details and program dates are changed there. The company here, the Device PIN and the devices are managed on this form.",
-						[frm.doc.source_instance],
-					),
-					"blue",
-				);
-			}
 			if (frm.doc.home_instance) {
 				frm.set_df_property(
 					"fetch_from_home",
@@ -233,6 +216,19 @@
 			codes.push(frm.doc.home_instance);
 		}
 		frm.set_df_property("home_instance", "options", [""].concat(codes));
+		const my_code = (frm.doc.__onload || {}).my_code;
+		const payroll_codes = codes.filter((code) => code !== frm.doc.home_instance);
+		if (my_code && !payroll_codes.includes(my_code) && my_code !== frm.doc.home_instance) {
+			payroll_codes.push(my_code);
+		}
+		(frm.doc.payrolls || []).forEach((row) => {
+			if (row.instance && !payroll_codes.includes(row.instance)) payroll_codes.push(row.instance);
+		});
+		frm.fields_dict.payrolls.grid.update_docfield_property(
+			"instance",
+			"options",
+			[""].concat(payroll_codes).join("\n"),
+		);
 	}
 
 	function exe_run(frm, method, args) {
