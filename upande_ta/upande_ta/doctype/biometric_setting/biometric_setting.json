@@ -94,6 +94,10 @@
   "enable_weekly_overtime",
   "weekly_overtime_companies",
   "overtime_edit_companies",
+  "overtime_leave_bank_section",
+  "leave_bank_leave_type",
+  "leave_bank_hours_per_day",
+  "leave_bank_hours_per_half_day",
   "attendance_filters_tab",
   "attendance_payroll_section",
   "show_employee_summary",
@@ -818,6 +822,34 @@
    "options": "Overtime Edit Company"
   },
   {
+   "collapsible": 1,
+   "fieldname": "overtime_leave_bank_section",
+   "fieldtype": "Section Break",
+   "label": "Overtime Leave Bank"
+  },
+  {
+   "default": "Compensatory Off",
+   "description": "Leave a Compensatory Leave Request raised from the bank credits.",
+   "fieldname": "leave_bank_leave_type",
+   "fieldtype": "Link",
+   "label": "Leave Type",
+   "options": "Leave Type"
+  },
+  {
+   "default": "8",
+   "fieldname": "leave_bank_hours_per_day",
+   "fieldtype": "Float",
+   "label": "Overtime Hours per Leave Day",
+   "description": "A request is raised automatically once an employee's bank reaches this."
+  },
+  {
+   "default": "4",
+   "description": "When a request is raised, what is left over this adds 0.5 day. 0 switches half days off.",
+   "fieldname": "leave_bank_hours_per_half_day",
+   "fieldtype": "Float",
+   "label": "Overtime Hours per Half Day"
+  },
+  {
    "default": "0",
    "fieldname": "limit_overtime_approval",
    "fieldtype": "Check",
@@ -842,7 +874,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-10 20:24:07.498616",
+ "modified": "2026-12-14 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Biometric Setting",
