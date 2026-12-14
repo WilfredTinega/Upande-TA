@@ -5,29 +5,37 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "filters_section",
-  "company",
-  "farm",
-  "department",
-  "column_break_vfte",
-  "designation",
-  "employee",
-  "column_break_filters",
-  "clear_filters",
   "assignment_section",
+  "company",
   "holiday_list",
   "column_break_assignment",
   "from_date",
   "holiday_list_start",
   "holiday_list_end",
+  "quick_filters_section",
+  "farm",
+  "branch",
+  "column_break_quick_1",
+  "department",
+  "designation",
+  "column_break_quick_2",
+  "grade",
+  "employment_type",
+  "clear_filters",
+  "advanced_filters_section",
+  "filter_list",
+  "select_employees_section",
+  "employees_html",
+  "add_selected_employees",
   "section_break_employees",
   "employees",
   "amended_from"
  ],
  "fields": [
   {
-   "fieldname": "filters_section",
-   "fieldtype": "Section Break"
+   "fieldname": "assignment_section",
+   "fieldtype": "Section Break",
+   "label": "Week Off Details"
   },
   {
    "fieldname": "company",
@@ -37,34 +45,6 @@
    "options": "Company",
    "remember_last_selected_value": 1,
    "reqd": 1
-  },
-  {
-   "fieldname": "farm",
-   "fieldtype": "Select",
-   "label": "Farm",
-   "description": "Only employees on this farm"
-  },
-  {
-   "depends_on": "company",
-   "fieldname": "department",
-   "fieldtype": "Link",
-   "label": "Department",
-   "options": "Department"
-  },
-  {
-   "fieldname": "column_break_filters",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "designation",
-   "fieldtype": "Link",
-   "label": "Designation",
-   "options": "Designation"
-  },
-  {
-   "fieldname": "assignment_section",
-   "fieldtype": "Section Break",
-   "label": "Week Off Details"
   },
   {
    "fieldname": "holiday_list",
@@ -77,6 +57,110 @@
   {
    "fieldname": "column_break_assignment",
    "fieldtype": "Column Break"
+  },
+  {
+   "description": "Transfer date applied to every Employee Transfer created on submit.",
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "Scheduled Transfer Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "holiday_list_start",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Week Off Start"
+  },
+  {
+   "fieldname": "holiday_list_end",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Week Off End"
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:doc.docstatus==0",
+   "fieldname": "quick_filters_section",
+   "fieldtype": "Section Break",
+   "label": "Quick Filters"
+  },
+  {
+   "fieldname": "farm",
+   "fieldtype": "Select",
+   "label": "Farm"
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Branch"
+  },
+  {
+   "fieldname": "column_break_quick_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "company",
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department"
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "label": "Designation",
+   "options": "Designation"
+  },
+  {
+   "fieldname": "column_break_quick_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "grade",
+   "fieldtype": "Link",
+   "label": "Employee Grade",
+   "options": "Employee Grade"
+  },
+  {
+   "fieldname": "employment_type",
+   "fieldtype": "Link",
+   "label": "Employment Type",
+   "options": "Employment Type"
+  },
+  {
+   "depends_on": "eval:doc.docstatus==0",
+   "fieldname": "clear_filters",
+   "fieldtype": "Button",
+   "label": "Clear Filters"
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:doc.docstatus==0",
+   "fieldname": "advanced_filters_section",
+   "fieldtype": "Section Break",
+   "label": "Advanced Filters"
+  },
+  {
+   "fieldname": "filter_list",
+   "fieldtype": "HTML",
+   "label": "Filter List"
+  },
+  {
+   "depends_on": "eval:doc.docstatus==0",
+   "fieldname": "select_employees_section",
+   "fieldtype": "Section Break",
+   "label": "Select Employees"
+  },
+  {
+   "fieldname": "employees_html",
+   "fieldtype": "HTML",
+   "label": "Employees HTML"
+  },
+  {
+   "fieldname": "add_selected_employees",
+   "fieldtype": "Button",
+   "label": "Add Selected Employees"
   },
   {
    "fieldname": "section_break_employees",
@@ -99,47 +183,11 @@
    "print_hide": 1,
    "read_only": 1,
    "search_index": 1
-  },
-  {
-   "depends_on": "eval:doc.docstatus==0",
-   "fieldname": "clear_filters",
-   "fieldtype": "Button",
-   "label": "Clear Filters",
-   "primary": 1
-  },
-  {
-   "fieldname": "employee",
-   "fieldtype": "Link",
-   "label": "Employee",
-   "options": "Employee"
-  },
-  {
-   "description": "Transfer date applied to every Employee Transfer created on submit.",
-   "fieldname": "from_date",
-   "fieldtype": "Date",
-   "label": "Scheduled Transfer Date",
-   "reqd": 1
-  },
-  {
-   "fieldname": "holiday_list_start",
-   "fieldtype": "Data",
-   "is_virtual": 1,
-   "label": "Week Off Start"
-  },
-  {
-   "fieldname": "holiday_list_end",
-   "fieldtype": "Data",
-   "is_virtual": 1,
-   "label": "Week Off End"
-  },
-  {
-   "fieldname": "column_break_vfte",
-   "fieldtype": "Column Break"
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-28 08:00:00.000000",
+ "modified": "2026-12-13 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Bulk Week Off",

@@ -1,6 +1,13 @@
 // Copyright (c) 2026, Upande LTD and contributors
 // For license information, please see license.txt
 
+// Picking employees works the way HRMS's Shift Assignment Tool does: Quick
+// Filters, the standard Advanced Filters bar on any Employee field, and a
+// table of the matching staff to tick. Only the ticked ones are added to the
+// Employees table, and adding never clears what is already there.
+
+const QUICK_FILTERS = ["farm", "branch", "department", "designation", "grade", "employment_type"];
+
 frappe.ui.form.on("Bulk Week Off", {
     setup: function (frm) {
         frm.set_query("department", function () {
@@ -8,25 +15,20 @@ frappe.ui.form.on("Bulk Week Off", {
                 return { filters: { company: frm.doc.company } };
             }
         });
-        frm.set_query("employee", function () {
-            var filters = { status: "Active" };
-            if (frm.doc.company) filters.company = frm.doc.company;
-            if (frm.doc.farm && frm._has_farm) filters.custom_farm = frm.doc.farm;
-            if (frm.doc.department) filters.department = frm.doc.department;
-            if (frm.doc.designation) filters.designation = frm.doc.designation;
-            return { filters: filters };
-        });
         frm.set_query("holiday_list", function () {
             return {};
         });
 
-        frm._fetch_employees_debounced = frappe.utils.debounce(function () {
-            frm.events.fetch_employees(frm);
+        hrms.setup_employee_filter_group(frm);
+
+        frm._get_employees_debounced = frappe.utils.debounce(function () {
+            frm.events.get_employees(frm);
         }, 400);
     },
 
     refresh: function (frm) {
         frm.events.load_farms(frm);
+        if (frm.doc.docstatus === 0) frm.events.get_employees(frm);
     },
 
     /** Fill the Farm filter with the farms set on this company's employees;
@@ -42,10 +44,6 @@ frappe.ui.form.on("Bulk Week Off", {
             frm.set_df_property("farm", "options", [""].concat(frm._has_farm ? farms : []));
             frm.toggle_display("farm", frm._has_farm);
         });
-    },
-
-    farm: function (frm) {
-        if (frm._fetch_employees_debounced) frm._fetch_employees_debounced();
     },
 
     /** Before submitting, show what the new assignments would replace, which
@@ -78,32 +76,22 @@ frappe.ui.form.on("Bulk Week Off", {
         });
     },
 
-    clear_filters: function (frm) {
-        frm.set_value("farm", "");
-        frm.set_value("department", "");
-        frm.set_value("designation", "");
-        frm.set_value("employee", "");
-    },
-
     company: function (frm) {
-        frm.set_value("farm", "");
+        // a farm, a branch and a department all belong to one company
+        QUICK_FILTERS.forEach(function (field) {
+            frm.set_value(field, "");
+        });
         frm.events.load_farms(frm);
-        frm.set_value("department", "");
-        frm.set_value("designation", "");
-        frm.set_value("employee", "");
-        if (frm._fetch_employees_debounced) frm._fetch_employees_debounced();
+        frm._get_employees_debounced();
     },
 
-    department: function (frm) {
-        if (frm._fetch_employees_debounced) frm._fetch_employees_debounced();
-    },
-
-    designation: function (frm) {
-        if (frm._fetch_employees_debounced) frm._fetch_employees_debounced();
-    },
-
-    employee: function (frm) {
-        if (frm._fetch_employees_debounced) frm._fetch_employees_debounced();
+    clear_filters: function (frm) {
+        QUICK_FILTERS.forEach(function (field) {
+            frm.set_value(field, "");
+        });
+        if (frm.filter_list) frm.filter_list.clear_filters();
+        frm.advanced_filters = [];
+        frm._get_employees_debounced();
     },
 
     holiday_list: function (frm) {
@@ -123,54 +111,124 @@ frappe.ui.form.on("Bulk Week Off", {
             frm.set_value("holiday_list_end", "");
             frm.set_value("from_date", "");
         }
-        if (frm.doc.employees && frm.doc.employees.length) {
-            frm.doc.employees.forEach(function (row) {
-                frappe.model.set_value(row.doctype, row.name, "assigned_off_day", frm.doc.holiday_list);
-            });
-        }
-        if (frm._fetch_employees_debounced) frm._fetch_employees_debounced();
+        (frm.doc.employees || []).forEach(function (row) {
+            frappe.model.set_value(row.doctype, row.name, "assigned_off_day", frm.doc.holiday_list);
+        });
     },
 
-    fetch_employees: function (frm) {
-        if (!frm.doc.company || frm.doc.docstatus !== 0) {
+    /** The Select Employees table: everyone matching the filters who is not
+     * already in the Employees table. Called by every filter, and by the
+     * Advanced Filters bar through hrms.setup_employee_filter_group. */
+    get_employees: function (frm) {
+        if (frm.doc.docstatus !== 0) return;
+        if (!frm.doc.company) {
+            frm.events.render_employees(frm, [], __("Pick a Company to list its employees."));
             return;
         }
 
         frm.call({
             method: "get_employees",
             doc: frm.doc,
-            freeze: true,
-            freeze_message: __("Fetching Employees..."),
-            callback: function (r) {
-                frm.clear_table("employees");
-                var count = (r.message && r.message.length) || 0;
-                if (count) {
-                    r.message.forEach(function (emp) {
-                        var row = frm.add_child("employees");
-                        row.employee = emp.employee;
-                        row.employee_name = emp.employee_name;
-                        row.department = emp.department;
-                        row.designation = emp.designation;
-                        row.current_holiday_list = emp.current_holiday_list;
-                        row.assigned_off_day = frm.doc.holiday_list;
-                    });
-                }
-                frm.refresh_field("employees");
-
-                // Replace any prior fetch alert so multiple rapid fetches
-                // don't pile up and obstruct the screen.
-                if (frm._last_fetch_alert) {
-                    frm._last_fetch_alert.remove();
-                    frm._last_fetch_alert = null;
-                }
-                frappe.show_alert({
-                    message: count
-                        ? __("{0} employee(s) loaded.", [count])
-                        : __("No employees match the current filters."),
-                    indicator: count ? "green" : "orange",
-                });
-                frm._last_fetch_alert = $(".desk-alert").last();
-            },
+            args: { advanced_filters: frm.advanced_filters || [] },
+        }).then(function (r) {
+            var added = {};
+            (frm.doc.employees || []).forEach(function (row) {
+                added[row.employee] = true;
+            });
+            var employees = ((r && r.message) || []).filter(function (emp) {
+                return !added[emp.employee];
+            });
+            frm.events.render_employees(
+                frm,
+                employees,
+                __("No more active employees match these filters.")
+            );
         });
+    },
+
+    render_employees: function (frm, employees, no_data_message) {
+        var columns = [
+            { name: "employee", content: __("Employee"), width: 130 },
+            { name: "employee_name", content: __("Employee Name"), width: 200 },
+        ];
+        // get_employees sends the farm only on sites whose employees have one
+        var has_farm = frappe.meta.has_field("Employee", "custom_farm");
+        if (has_farm) columns.push({ name: "custom_farm", content: __("Farm"), width: 140 });
+        columns.push(
+            { name: "department", content: __("Department"), width: 170 },
+            { name: "designation", content: __("Designation"), width: 160 },
+            { name: "current_holiday_list", content: __("Current Off Day"), width: 200 }
+        );
+        columns = columns.map(function (column) {
+            return Object.assign({ id: column.name, editable: false, focusable: false, dropdown: false, align: "left" }, column);
+        });
+
+        hrms.render_employees_datatable(frm, columns, employees, no_data_message);
+        frm.set_df_property(
+            "select_employees_section",
+            "label",
+            employees.length
+                ? __("Select Employees ({0})", [employees.length])
+                : __("Select Employees")
+        );
+    },
+
+    add_selected_employees: function (frm) {
+        var table = frm.employees_datatable;
+        var rows = (table && table.datamanager.data) || [];
+        var checked = (table && table.rowmanager.getCheckedRows()) || [];
+        var selected = checked
+            .map(function (index) {
+                return rows[index];
+            })
+            .filter(Boolean);
+
+        if (!selected.length) {
+            frappe.msgprint({
+                title: __("No Employees Selected"),
+                indicator: "orange",
+                message: __("Tick the employees to add in the Select Employees table."),
+            });
+            return;
+        }
+
+        var added = {};
+        (frm.doc.employees || []).forEach(function (row) {
+            added[row.employee] = true;
+        });
+        var count = 0;
+        selected.forEach(function (emp) {
+            if (added[emp.employee]) return;
+            var row = frm.add_child("employees");
+            row.employee = emp.employee;
+            row.employee_name = emp.employee_name;
+            row.department = emp.department;
+            row.designation = emp.designation;
+            row.current_holiday_list = emp.current_holiday_list;
+            row.assigned_off_day = frm.doc.holiday_list;
+            added[emp.employee] = true;
+            count++;
+        });
+        frm.refresh_field("employees");
+        frm.dirty();
+
+        frappe.show_alert({ message: __("{0} employee(s) added.", [count]), indicator: "green" });
+        // the added staff leave the Select Employees table
+        frm.events.get_employees(frm);
+    },
+});
+
+// Every Quick Filter reloads the Select Employees table. The reload is
+// debounced, so emptying them all at once (Company, Clear Filters) loads once.
+QUICK_FILTERS.forEach(function (field) {
+    frappe.ui.form.on("Bulk Week Off", field, function (frm) {
+        if (frm._get_employees_debounced) frm._get_employees_debounced();
+    });
+});
+
+// Removing a row puts that employee back in the Select Employees table.
+frappe.ui.form.on("Bulk Week Off Detail", {
+    employees_remove: function (frm) {
+        if (frm._get_employees_debounced) frm._get_employees_debounced();
     },
 });

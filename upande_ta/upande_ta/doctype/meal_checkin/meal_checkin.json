@@ -10,7 +10,11 @@
   "payroll_number",
   "column_break_smpj",
   "log_type",
-  "time"
+  "time",
+  "charging_section",
+  "not_chargeable",
+  "not_chargeable_reason",
+  "amended_from"
  ],
  "fields": [
   {
@@ -46,11 +50,44 @@
    "fieldname": "time",
    "fieldtype": "Datetime",
    "label": "Timestamp"
+  },
+  {
+   "fieldname": "charging_section",
+   "fieldtype": "Section Break",
+   "label": "Charging"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "not_chargeable",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Not Chargeable"
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.not_chargeable",
+   "fieldname": "not_chargeable_reason",
+   "fieldtype": "Small Text",
+   "label": "Not Chargeable Reason",
+   "mandatory_depends_on": "eval:doc.not_chargeable"
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "Meal Checkin",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "index_web_pages_for_search": 1,
+ "is_submittable": 1,
  "links": [],
- "modified": "2026-08-13 09:00:00.000000",
+ "modified": "2026-12-11 16:50:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Meal Checkin",
@@ -58,6 +95,8 @@
  "owner": "Administrator",
  "permissions": [
   {
+   "amend": 1,
+   "cancel": 1,
    "create": 1,
    "delete": 1,
    "email": 1,
@@ -67,6 +106,7 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "submit": 1,
    "write": 1
   }
  ],

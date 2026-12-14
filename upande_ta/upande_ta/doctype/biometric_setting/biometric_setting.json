@@ -129,7 +129,13 @@
   "flip_lookback_hours",
   "checkins_column",
   "date",
-  "update"
+  "update",
+  "canteen_tab",
+  "meal_receipt_section",
+  "print_meal_receipt",
+  "meal_receipt_print_method",
+  "meal_receipt_column",
+  "meal_receipt_qr_prefix"
  ],
  "fields": [
   {
@@ -836,13 +842,49 @@
    "label": "Weekly Overtime Companies",
    "mandatory_depends_on": "enable_weekly_overtime",
    "options": "Weekly Overtime Company"
+  },
+  {
+   "fieldname": "canteen_tab",
+   "fieldtype": "Tab Break",
+   "label": "Canteen"
+  },
+  {
+   "fieldname": "meal_receipt_section",
+   "fieldtype": "Section Break",
+   "label": "Meal Receipt"
+  },
+  {
+   "default": "0",
+   "description": "Print a receipt when a Meal Checkin is created from its form. Off by default.",
+   "fieldname": "print_meal_receipt",
+   "fieldtype": "Check",
+   "label": "Print Meal Receipt on Create"
+  },
+  {
+   "default": "QZ Tray Only",
+   "depends_on": "eval:doc.print_meal_receipt",
+   "description": "QZ Tray Only prints only on a computer with a printer saved on /printer-settings. The other option opens the browser's print dialog everywhere else.",
+   "fieldname": "meal_receipt_print_method",
+   "fieldtype": "Select",
+   "label": "Print Method",
+   "options": "QZ Tray Only\nQZ Tray, else Browser Print Dialog"
+  },
+  {
+   "fieldname": "meal_receipt_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Text at the start of the receipt's QR code.",
+   "fieldname": "meal_receipt_qr_prefix",
+   "fieldtype": "Data",
+   "label": "QR Code Prefix"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-10 20:24:07.498616",
+ "modified": "2026-12-12 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Biometric Setting",

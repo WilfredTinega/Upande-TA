@@ -1,32 +1,44 @@
 // Copyright (c) 2026, Upande and contributors
 // For license information, please see license.txt
 
-// Auto-print a centered 72mm thermal meal receipt on save, on the kitchen
-// terminal that has the TM-T20III.
+// Print a centered 72mm thermal meal receipt when a checkin is created, if
+// Biometric Setting > Canteen > Print Meal Receipt on Create is ticked.
 //
-// Preferred path is QZ Tray: save the printer once on /printer-settings and the
-// receipt prints silently, with the site signing every request (see
-// upande_ta/upande_ta/api/qz.py). Where QZ Tray is not installed this falls back
-// to the browser print dialog, which is only silent under Chrome
-// --kiosk-printing with the TM-T20III as the default printer.
+// QZ Tray is the printer path: save the printer once on /printer-settings and
+// the receipt prints silently, with the site signing every request (see
+// upande_ta/upande_ta/api/qz.py). Only when Print Method is "QZ Tray, else
+// Browser Print Dialog" does a computer without QZ Tray fall back to the
+// browser print dialog, which is only silent under Chrome --kiosk-printing.
+// The QR Code Prefix comes from the same tab. The header is the Default Letter
+// Head of the employee's company, built on the server by
+// meal_checkin_receipt.receipt_header_html.
 frappe.ui.form.on("Meal Checkin", {
+	// after_save also fires on Update, e.g. ticking Not Chargeable on a
+	// submitted checkin. Only the save that creates the checkin prints.
+	before_save: function (frm) {
+		frm.print_meal_receipt = frm.is_new();
+	},
 	after_save: function (frm) {
+		if (!frm.print_meal_receipt) return;
+		frm.print_meal_receipt = false;
 		var meals = ["Breakfast", "Lunch", "Supper", "Dinner"];
 		var d = frm.doc;
 		if (!d.log_type || meals.indexOf(d.log_type) === -1) return;
 
-		frappe.db.get_value("Employee", d.employee, "employee_name").then(function (r) {
-			var emp =
-				r && r.message && r.message.employee_name
-					? r.message.employee_name
-					: d.employee || "-";
+		frappe.call({
+			method: "upande_ta.upande_ta.doctype.meal_checkin.meal_checkin.get_receipt_settings",
+			args: { checkin: d.name },
+		}).then(function (r) {
+			var cfg = (r && r.message) || {};
+			if (!cfg.print) return;
+			var emp = cfg.employee_name || d.employee || "-";
 			var payroll = d.payroll_number || d.employee || "-";
 			var ts = d.time ? frappe.datetime.str_to_user(d.time) : "-";
 			var tqr = (d.time || "").replace(/[^0-9]/g, "").slice(0, 12);
 			var qr =
 				"https://api.qrserver.com/v1/create-qr-code/?size=150x150&margin=0&data=" +
 				encodeURIComponent(
-					"KENTROUT_" + d.name + "_" + payroll + "_" + d.log_type + "_" + tqr
+					(cfg.qr_prefix ? cfg.qr_prefix + "_" : "") + d.name + "_" + payroll + "_" + d.log_type + "_" + tqr
 				);
 
 			var css =
@@ -45,11 +57,13 @@ frappe.ui.form.on("Meal Checkin", {
 				".foot{font-size:9px;color:#333;margin-top:6px;word-break:break-all}" +
 				"hr{border:none;border-top:1px dashed #000;margin:5px 0}" +
 				"img{display:block;margin:8px auto 0}" +
+				".lh{overflow:hidden}" +
+				".lh img{max-width:100%;height:auto;margin:0 auto}" +
 				"</style>";
 
 			var body =
 				'<div class="r">' +
-				'<div class="hdr">KENTROUT FARM</div>' +
+				(cfg.header_html || "") +
 				'<div class="sub">Meal Receipt</div>' +
 				"<hr>" +
 				'<div class="meal">' +
@@ -85,13 +99,18 @@ frappe.ui.form.on("Meal Checkin", {
 			var bridge = window.upande_ta && window.upande_ta.qz;
 			if (bridge && bridge.isTerminal()) {
 				bridge.printHtml(html).catch(function (err) {
+					if (!cfg.dialog_fallback) {
+						frappe.show_alert({ message: __("Meal receipt did not print"), indicator: "red" });
+						console.warn("QZ Tray receipt failed", err);
+						return;
+					}
 					console.warn("QZ Tray receipt failed, falling back to the print dialog", err);
 					dialogPrint(html);
 				});
 				return;
 			}
 
-			dialogPrint(html);
+			if (cfg.dialog_fallback) dialogPrint(html);
 		});
 	},
 });

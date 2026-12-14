@@ -390,6 +390,7 @@ _SIDEBAR_LAYOUT = (
 	{"type": "Link", "link_type": "Page", "link_to": "canteen-analysis",
 	 "label": "Canteen Analysis", "icon": "utensils"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Daily Meal Cost", "label": "Daily Meal Cost", "icon": "receipt"},
+	{"type": "Link", "link_type": "Report", "link_to": "Meal Checkin Register", "label": "Meal Checkin Register", "icon": "file-spreadsheet"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Employee Attendance Tool", "label": "Employee Attendance Tool"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Employee Checkin", "label": "Employee Checkin", "icon": "pointer"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Shift Request", "label": "Shift Request"},
@@ -716,7 +717,10 @@ _DROP_WORKSPACE_CHARTS = ("Attendance Count",)
 # doctype's link_type is a Select limited to those -- so the Attendance Insights
 # web page stays a sidebar-only entry.
 _WORKSPACE_CARD_LINKS = (
-	("Attendance", (("DocType", "Gate Pass"), ("DocType", "Meal Checkin"))),
+	(
+		"Attendance",
+		(("DocType", "Gate Pass"), ("DocType", "Meal Checkin"), ("Report", "Meal Checkin Register")),
+	),
 	(
 		"Shifts",
 		(

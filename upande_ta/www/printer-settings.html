@@ -71,8 +71,11 @@
   function testPrint(){
     var qzb = bridge(), sel=document.getElementById('prn-select');
     if(!qzb || !sel || !sel.value){ showSaved('Pick a printer first'); return; }
-    var html='<div style="width:72mm;padding:3mm;font-family:Arial,sans-serif;text-align:center;color:#000;">'
-      + '<div style="font-size:15px;font-weight:800;letter-spacing:1px;">KENTROUT FARM</div>'
+    var html='<style>.lh img{max-width:100%;height:auto;margin:0 auto}</style>'
+      + '<div style="width:72mm;padding:3mm;font-family:Arial,sans-serif;text-align:center;color:#000;">'
+      + '<div style="font-size:15px;font-weight:800;letter-spacing:1px;overflow:hidden;">'
+      + {{ receipt_header_html() | tojson }}
+      + '</div>'
       + '<div style="font-size:10px;">Printer test</div>'
       + '<hr style="border:none;border-top:1px dashed #000;margin:6px 0;">'
       + '<div style="font-size:12px;">If you can read this and it cut, silent printing works.</div>'

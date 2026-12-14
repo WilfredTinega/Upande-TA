@@ -96,6 +96,9 @@ def create_linked_holiday_list_assignment(
 
 FARM_FIELD = "custom_farm"
 
+#: Employee fields the Quick Filters section filters on, each by its own name.
+QUICK_FILTERS = ("branch", "department", "designation", "grade", "employment_type")
+
 
 def employee_has_farm():
     """Sites that track an employee's farm carry it as Employee.custom_farm;
@@ -400,36 +403,50 @@ class BulkWeekOff(Document):
         )
 
     @frappe.whitelist()
-    def get_employees(self):
-        filters = [
-            ["Employee", "status", "=", "Active"],
-            ["Employee", "company", "=", self.company],
+    def get_employees(self, advanced_filters=None):
+        """Active employees of the company matching the Quick Filters and the
+        Advanced Filters, for the Select Employees table. Writes nothing.
+
+        Built the way HRMS's Shift Assignment Tool builds its list: the
+        Advanced Filters arrive as [fieldname, condition, value] rows from the
+        standard filter bar, ``frappe.qb.get_query`` checks them against what
+        the user may read, and ``build_qb_match_conditions`` applies their User
+        Permissions so nobody lists staff outside their company or farm."""
+        from erpnext.accounts.utils import build_qb_match_conditions
+        from frappe.query_builder import Criterion
+
+        if not self.company:
+            return []
+
+        if isinstance(advanced_filters, str):
+            advanced_filters = frappe.parse_json(advanced_filters)
+
+        has_farm = employee_has_farm()
+        filters = [["company", "=", self.company]]
+        for field in QUICK_FILTERS:
+            if self.get(field):
+                filters.append([field, "=", self.get(field)])
+        if self.farm and has_farm:
+            filters.append([FARM_FIELD, "=", self.farm])
+        filters += [list(row)[:3] for row in (advanced_filters or [])]
+
+        fields = [
+            "name as employee",
+            "employee_name",
+            "department",
+            "designation",
+            "holiday_list as current_holiday_list",
         ]
+        if has_farm:
+            fields.append(FARM_FIELD)
 
-        if self.employee:
-            filters.append(["Employee", "name", "=", self.employee])
-        if self.farm and employee_has_farm():
-            filters.append(["Employee", FARM_FIELD, "=", self.farm])
-        if self.department:
-            filters.append(["Employee", "department", "=", self.department])
-        if self.designation:
-            filters.append(["Employee", "designation", "=", self.designation])
-
-        employees = frappe.get_all(
-            "Employee",
-            filters=filters,
-            fields=[
-                "name as employee",
-                "employee_name",
-                "department",
-                "designation",
-                "holiday_list as current_holiday_list",
-            ],
-            order_by="employee_name asc",
+        Employee = frappe.qb.DocType("Employee")
+        return (
+            frappe.qb.get_query(Employee, fields=fields, filters=filters, order_by="employee_name asc")
+            .where(Employee.status == "Active")
+            .where(Criterion.all(build_qb_match_conditions("Employee")))
+            .run(as_dict=True)
         )
-
-        return employees
-
 
 def submit_due_employee_transfers():
     """Scheduled daily. Two jobs, both idempotent and committed per-row:

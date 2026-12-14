@@ -76,6 +76,10 @@ web_include_js = [
 	"/assets/upande_ta/js/qz_bridge.js",
 ]
 
+jinja = {
+	"methods": ["upande_ta.upande_ta.meal_checkin_receipt.receipt_header_html"],
+}
+
 # One entry point each, so install and migrate apply the exact same set of steps
 # and a failure in any one of them is logged instead of aborting the rest. See
 # upande_ta/migrate.py for the ordered list, which covers:
