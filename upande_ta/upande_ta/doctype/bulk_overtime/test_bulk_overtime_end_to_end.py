@@ -1255,10 +1255,12 @@ class IntegrationTestBulkOvertimeEndToEnd(_TestCase):
 		self.assertIn("no approved hours to pay", message)
 		self.assertIn("No Clock-Out", message)
 
-	def _punch(self, date, clock, log_type="IN"):
+	def _punch(self, date, clock, log_type="IN", linked=False):
+		"""A check-in on ``date``; ``linked`` ties it to that day's attendance,
+		as auto-attendance does with the punches it has when it marks the day."""
 		from frappe.utils import get_datetime
 
-		frappe.get_doc(
+		checkin = frappe.get_doc(
 			{
 				"doctype": "Employee Checkin",
 				"employee": self.employee,
@@ -1266,6 +1268,13 @@ class IntegrationTestBulkOvertimeEndToEnd(_TestCase):
 				"time": get_datetime(f"{date} {clock}"),
 			}
 		).insert(ignore_permissions=True)
+		if linked:
+			attendance = frappe.db.get_value(
+				"Attendance",
+				{"employee": self.employee, "attendance_date": date, "docstatus": 1},
+				"name",
+			)
+			frappe.db.set_value("Employee Checkin", checkin.name, "attendance", attendance)
 
 	def _labels_are_strict(self):
 		frappe.db.set_value(
@@ -1383,6 +1392,63 @@ class IntegrationTestBulkOvertimeEndToEnd(_TestCase):
 	def test_a_single_punch_on_a_strict_shift_is_still_no_clock_out(self):
 		self._labels_are_strict()
 		self._punch(self.no_punch_day, "08:00:00", "OUT")
+		self.make_request({self.no_punch_day: 2})
+		row = self.rows_by_date(self.make_bulk_overtime())[self.no_punch_day]
+
+		self.assertEqual((row.approved_hours, row.status), (0, "No Clock-Out"))
+
+	def test_an_exit_synced_after_the_attendance_is_still_read(self):
+		"""The arrival is linked to the attendance, but the exit reached the
+		system after auto-attendance had marked the day, so HRMS left it
+		unlinked and the attendance shows no hours. The scanner still has it:
+		08:00 to 19:00 is 11h, 2h over the 9h shift."""
+		self._labels_are_strict()
+		self._punch(self.no_punch_day, "08:00:00", "IN", linked=True)
+		self._punch(self.no_punch_day, "19:00:00", "IN")
+		self.make_request({self.no_punch_day: 2})
+		doc = self.make_bulk_overtime()
+		row = self.rows_by_date(doc)[self.no_punch_day]
+
+		self.assertEqual((row.biometric_hours, row.approved_hours, row.status), (2, 2, "Matched"))
+		verified = self._verified(doc, self.no_punch_day)
+		self.assertEqual((verified["punches"], str(verified["last_out"])[11:16]), (2, "19:00"))
+
+	def test_a_late_exit_counts_on_an_alternating_shift_too(self):
+		"""An alternating shift's attendance hours stand, unless the exit came
+		too late for the attendance to have any."""
+		self._punch(self.no_punch_day, "08:00:00", "IN", linked=True)
+		self._punch(self.no_punch_day, "18:30:00", "OUT")
+		self.make_request({self.no_punch_day: 2})
+		row = self.rows_by_date(self.make_bulk_overtime())[self.no_punch_day]
+
+		self.assertEqual((row.biometric_hours, row.approved_hours, row.status), (1.5, 1.5, "Worked Less"))
+
+	def test_a_punch_claimed_by_another_day_is_not_the_exit(self):
+		"""Only unlinked punches are added: one already linked to another
+		attendance belongs to that day, not this one's departure."""
+		from frappe.utils import add_days
+
+		self._labels_are_strict()
+		self._punch(self.no_punch_day, "08:00:00", "IN", linked=True)
+		next_day = add_days(self.no_punch_day, 1)
+		self._mark_attendance(next_day, 0)
+		self._punch(self.no_punch_day, "20:00:00", "IN")
+		frappe.db.set_value(
+			"Employee Checkin",
+			{"employee": self.employee, "time": f"{self.no_punch_day} 20:00:00"},
+			"attendance",
+			frappe.db.get_value(
+				"Attendance", {"employee": self.employee, "attendance_date": next_day, "docstatus": 1}
+			),
+		)
+		self.make_request({self.no_punch_day: 2})
+		row = self.rows_by_date(self.make_bulk_overtime())[self.no_punch_day]
+
+		self.assertEqual((row.approved_hours, row.status), (0, "No Clock-Out"))
+
+	def test_one_linked_punch_and_no_exit_is_still_no_clock_out(self):
+		self._labels_are_strict()
+		self._punch(self.no_punch_day, "08:00:00", "IN", linked=True)
 		self.make_request({self.no_punch_day: 2})
 		row = self.rows_by_date(self.make_bulk_overtime())[self.no_punch_day]
 

@@ -1321,11 +1321,12 @@ class BulkOvertime(Document):
 			shift_type = shift_types.get(row.shift)
 			day_punches = punches.get((row.employee, date)) or []
 			first_in = record.in_time if record else None
-			if record and _labels_decide(shift_type) and len(day_punches) >= 2:
+			if record and len(day_punches) >= 2 and (_labels_decide(shift_type) or worked <= 0):
 				# The shift reads IN/OUT labels strictly, and readers mislabel
 				# scans: IN, IN or OUT, OUT leaves HRMS with no hours at all.
-				# The first punch is the arrival and the last the departure,
-				# whatever they are labelled.
+				# Or the attendance has no hours because the exit was synced
+				# after it was marked. Either way the first punch is the
+				# arrival and the last the departure, whatever their label.
 				first_in = day_punches[0]
 				worked = round((day_punches[-1] - first_in).total_seconds() / 3600, 4)
 			self._worked[id(row)] = worked
@@ -2062,11 +2063,18 @@ def _punches_by_day(days, shift_types, from_date, to_date) -> dict:
 
 	A day's punches are the ones linked to its attendance; failing that, those
 	inside the shift's check-in window (the calendar day without a shift).
+
+	When the attendance holds only one punch, the punches in the window that
+	no attendance claimed are added to it. That is the exit scan the device
+	synced after auto-attendance had already marked the day (HRMS then skips
+	the late punch and leaves it unlinked), or one that carried no shift
+	because the Shift Assignment was entered afterwards. Without it the day
+	reads as a missing clock-out although the scanner has the departure.
 	"""
 	employees = list({employee for employee, _date, _attendance in days})
 	if not employees:
 		return {}
-	by_attendance, by_employee = {}, {}
+	by_attendance, by_employee, unlinked = {}, {}, {}
 	for checkin in frappe.get_all(
 		"Employee Checkin",
 		filters={
@@ -2078,15 +2086,23 @@ def _punches_by_day(days, shift_types, from_date, to_date) -> dict:
 	):
 		if checkin.attendance:
 			by_attendance.setdefault(checkin.attendance, []).append(checkin.time)
+		else:
+			unlinked.setdefault(checkin.employee, []).append(checkin.time)
 		by_employee.setdefault(checkin.employee, []).append(checkin.time)
 
 	found = {}
 	for employee, date, attendance in days:
-		punches = by_attendance.get(attendance.name) if attendance and attendance.name else None
-		if not punches:
+		punches = list(by_attendance.get(attendance.name) or []) if attendance and attendance.name else []
+		if len(punches) < 2:
 			shift = shift_types.get(attendance.shift) if attendance and attendance.shift else None
 			start, end = _shift_window(date, shift)
-			punches = [t for t in by_employee.get(employee, []) if start <= t <= end]
+			if not punches:
+				punches = [t for t in by_employee.get(employee, []) if start <= t <= end]
+			else:
+				# one linked punch: add the exit HRMS never attached
+				punches = sorted(
+					set(punches) | {t for t in unlinked.get(employee, []) if start <= t <= end}
+				)
 		found[(employee, date)] = punches
 	return found
 
