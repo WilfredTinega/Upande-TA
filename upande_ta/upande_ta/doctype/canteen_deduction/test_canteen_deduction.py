@@ -45,21 +45,14 @@ class TestCanteenDeduction(unittest.TestCase):
 			frappe.get_doc(
 				{"doctype": "Salary Component", "salary_component": COMPONENT, "type": "Deduction"}
 			).insert(ignore_permissions=True)
-		for date, cost in (("2031-02-10", 100), ("2031-02-11", 80)):
+		# 2031-02-10 is a Monday, 2031-02-11 a Tuesday
+		for name, cost, day in (("_Test Pilau", 100, "monday"), ("_Test Githeri", 80, "tuesday")):
 			frappe.get_doc(
 				{
 					"doctype": "Daily Meal Cost",
-					"date": date,
 					"company": self.company,
-					"meals": [
-						{
-							"meal_type": "Lunch",
-							"menu": "Pilau",
-							"cost_per_meal": cost,
-							"subsidy_per_employee": 70,
-							"employee_cost": cost - 70,
-						}
-					],
+					day: 1,
+					"meals": [{"meal_type": "Lunch", "menu": name, "cost_per_meal": cost, "subsidy": 70}],
 				}
 			).insert(ignore_permissions=True)
 		for time in ("2031-02-10 12:30:00", "2031-02-10 12:31:00", "2031-02-11 12:30:00"):

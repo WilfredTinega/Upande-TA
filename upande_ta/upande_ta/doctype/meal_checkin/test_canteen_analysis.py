@@ -96,6 +96,8 @@ class TestDailyMealCostPricing(unittest.TestCase):
 
 
 class TestDailyMealCostRecord(unittest.TestCase):
+	"""2031-03-03 is a Monday."""
+
 	def tearDown(self):
 		import frappe
 
@@ -108,65 +110,113 @@ class TestDailyMealCostRecord(unittest.TestCase):
 		self.assertEqual(duplicate_meal_types(rows), ["Lunch"])
 		self.assertEqual(duplicate_meal_types(rows[:2]), [])
 
-	def test_title_names_the_lunch(self):
+	def test_title_names_the_days_and_the_lunch(self):
 		from upande_ta.upande_ta.doctype.daily_meal_cost.daily_meal_cost import title_for
 
 		title = title_for(
-			"2026-09-26",
+			{"monday": 1, "wednesday": 1},
 			[{"meal_type": "Breakfast", "menu": "Tea"}, {"meal_type": "Lunch", "menu": "Rice & Beans"}],
 		)
-		self.assertTrue(title.endswith(" · Lunch: Rice & Beans"), title)
+		self.assertEqual(title, "Mon, Wed · Lunch: Rice & Beans")
 
-	def _doc(self, date, rows):
+	def _doc(self, days, rows, **kw):
 		import frappe
 
 		return frappe.get_doc(
 			{
 				"doctype": "Daily Meal Cost",
-				"date": date,
-				"meals": [{"meal_type": m, "menu": menu, "cost_per_meal": c} for m, menu, c in rows],
+				**{d: 1 for d in days},
+				**kw,
+				"meals": [
+					{"meal_type": m, "menu": menu, "cost_per_meal": c, "subsidy": s} for m, menu, c, s in rows
+				],
 			}
 		)
+
+	def _price(self, day, company="", farm=""):
+		from upande_ta.upande_ta.api import canteen_analysis as ca
+
+		return ca.rate_for(ca.daily_costs(day, day), day, company, "Lunch", farm)
 
 	def test_duplicate_meal_type_is_refused(self):
 		import frappe
 
-		doc = self._doc("2031-01-01", [("Lunch", "Pilau", 100), ("Lunch", "Githeri", 65)])
+		doc = self._doc(["monday"], [("Lunch", "Pilau", 100, 0), ("Lunch", "Githeri", 65, 0)])
 		self.assertRaises(frappe.ValidationError, doc.insert)
 
-	def test_one_record_per_date_and_company(self):
+	def test_the_employee_pays_the_cost_less_the_subsidy(self):
 		import frappe
 
-		self._doc("2031-01-02", [("Lunch", "Pilau", 100)]).insert()
+		doc = self._doc(["monday"], [("Lunch", "Pilau", 100, 60)]).insert()
+		self.assertEqual((doc.meals[0].employee_cost, doc.served_on), (40, "Mon"))
+		self.assertRaises(frappe.ValidationError, self._doc(["tuesday"], [("Lunch", "Pilau", 50, 60)]).insert)
+
+	def test_one_lunch_per_weekday(self):
+		import frappe
+
+		self._doc(["monday", "wednesday"], [("Lunch", "Pilau", 100, 60)]).insert()
 		self.assertRaises(
-			frappe.DuplicateEntryError, self._doc("2031-01-02", [("Lunch", "Githeri", 65)]).insert
+			frappe.DuplicateEntryError, self._doc(["wednesday"], [("Lunch", "Githeri", 65, 30)]).insert
 		)
-		# another date is fine
-		self._doc("2031-01-03", [("Lunch", "Githeri", 65)]).insert()
+		# another day, or another meal the same day, is fine
+		self._doc(["tuesday"], [("Lunch", "Githeri", 65, 30)]).insert()
+		if not frappe.db.exists("Meal Type", "_Test Supper"):
+			frappe.get_doc({"doctype": "Meal Type", "meal_type": "_Test Supper"}).insert()
+		self._doc(["wednesday"], [("_Test Supper", "Ugali", 60, 30)]).insert()
 
-	def test_each_unit_has_its_own_record_for_a_date(self):
+	def test_a_meal_is_priced_from_the_entry_served_that_weekday(self):
+		self._doc(["monday"], [("Lunch", "Pilau", 100, 60)]).insert()
+		self._doc(["tuesday"], [("Lunch", "Githeri", 80, 50)]).insert()
+		monday, tuesday = self._price("2031-03-03"), self._price("2031-03-04")
+		self.assertEqual((monday["menu"], monday["subsidy"], monday["employee_cost"]), ("Pilau", 60, 40))
+		self.assertEqual((tuesday["menu"], tuesday["cost"], tuesday["employee_cost"]), ("Githeri", 80, 30))
+		self.assertIsNone(self._price("2031-03-05"))
+
+	def test_a_units_entry_beats_the_general_one(self):
 		import frappe
 
-		farms = frappe.get_all("Farm", pluck="name", limit=1)
-		if not farms:
-			self.skipTest("no Farm on this site")
-		self._doc("2031-01-04", [("Lunch", "Pilau", 100)]).insert()
-		unit = self._doc("2031-01-04", [("Lunch", "Githeri", 65)])
-		unit.custom_farm = farms[0]
-		unit.insert()
-		again = self._doc("2031-01-04", [("Lunch", "Ugali", 70)])
-		again.custom_farm = farms[0]
-		self.assertRaises(frappe.DuplicateEntryError, again.insert)
+		farm = frappe.db.get_value("Farm", {"company": ("is", "set")}, ["name", "company"], as_dict=True)
+		if not farm:
+			self.skipTest("no Farm with a company")
+		self._doc(["monday"], [("Lunch", "Pilau", 100, 60)]).insert()
+		self._doc(["monday"], [("Lunch", "Githeri", 90, 70)], custom_farm=farm.name).insert()
+		self.assertEqual(self._price("2031-03-03", farm.company, farm.name)["subsidy"], 70)
+		self.assertEqual(self._price("2031-03-03", farm.company, "_another unit")["subsidy"], 60)
 
-	def test_the_subsidy_and_the_cost_to_the_employee_are_read(self):
-		from upande_ta.upande_ta.api import canteen_analysis as ca
+	def test_a_disabled_entry_is_not_served(self):
+		self._doc(["monday"], [("Lunch", "Pilau", 100, 60)], disabled=1).insert()
+		self.assertIsNone(self._price("2031-03-03"))
 
-		doc = self._doc("2031-01-05", [("Lunch", "Pilau", 100)])
-		doc.meals[0].subsidy_per_employee = 70
-		doc.meals[0].employee_cost = 30
-		doc.insert()
-		rate = ca.rate_for(ca.daily_costs("2031-01-05", "2031-01-05"), "2031-01-05", "", "Lunch")
-		self.assertEqual((rate["cost"], rate["subsidy"], rate["employee_cost"]), (100, 70, 30))
+
+class TestMealTypes(unittest.TestCase):
+	def tearDown(self):
+		import frappe
+
+		frappe.db.rollback()
+
+	def test_lunch_is_made_and_meals_already_used_are_kept(self):
+		import frappe
+
+		from upande_ta.upande_ta.doctype.meal_type.meal_type import ensure_meal_types
+
+		ensure_meal_types()
+		self.assertTrue(frappe.db.exists("Meal Type", "Lunch"))
+		for meal in frappe.db.sql_list(
+			"SELECT DISTINCT log_type FROM `tabMeal Checkin` WHERE IFNULL(log_type, '') != ''"
+		):
+			self.assertTrue(frappe.db.exists("Meal Type", meal), meal)
+
+	def test_a_meal_not_on_the_list_is_refused(self):
+		import frappe
+
+		doc = frappe.get_doc(
+			{
+				"doctype": "Daily Meal Cost",
+				"monday": 1,
+				"meals": [{"meal_type": "_Test Brunch", "cost_per_meal": 50}],
+			}
+		)
+		self.assertRaises(frappe.LinkValidationError, doc.insert)
 
 
 class TestMealRegistration(unittest.TestCase):

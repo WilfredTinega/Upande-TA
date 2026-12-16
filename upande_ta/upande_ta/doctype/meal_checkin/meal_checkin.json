@@ -38,9 +38,10 @@
   },
   {
    "fieldname": "log_type",
-   "fieldtype": "Select",
-   "label": "Log Type",
-   "options": "\nBreakfast\nLunch\nSupper"
+   "fieldtype": "Link",
+   "label": "Meal",
+   "options": "Meal Type",
+   "default": "Lunch"
   },
   {
    "fieldname": "time",
@@ -50,7 +51,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-08-13 09:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Meal Checkin",

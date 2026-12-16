@@ -3,7 +3,7 @@
   var $=function(id){return document.getElementById(id)};
   var MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  var MEALS=['Breakfast','Lunch','Supper'];
+  var MEALS=['Lunch'];
   var filters={companies:[],today:null,meals:MEALS};
   var fc=null, ml=null;            // forecast + meals payloads
   var view='forecast', xtab='off_day', repeatOnly=false, multiOnly=false, seq=0, selDate=null;
@@ -137,7 +137,7 @@
   function unitLabel(){var f=$('r-farm').value;$('r-unit').textContent=f||''}
   function initFilters(init){
     return get('canteen_filters').then(function(m){
-      filters=m||filters; filters.meals=filters.meals||MEALS;
+      filters=m||filters; filters.meals=(filters.meals&&filters.meals.length)?filters.meals:MEALS; MEALS=filters.meals; peHead();
       var cs=$('r-company');
       cs.innerHTML=(filters.companies.length>1?'<option value="">All Companies</option>':'')+filters.companies.map(function(c){return '<option>'+esc(c.company)+'</option>'}).join('');
       var saved=init.company;
@@ -670,7 +670,11 @@
   }
 
   // ── payroll period: every employee ──
-  var PE_COLS=[['employee','Employee'],['employee_name','Name'],['farm','Unit'],['expected','Days Expected'],['eaten','Days Ate'],['missed','Days Missed'],['present','Days Present'],['Breakfast','Breakfast'],['Lunch','Lunch'],['Supper','Supper'],['cost','Cost']];
+  function peCols(){return [['employee','Employee'],['employee_name','Name'],['farm','Unit'],['expected','Days Expected'],['eaten','Days Ate'],['missed','Days Missed'],['present','Days Present']].concat(MEALS.map(function(m){return [m,m]}),[['cost','Cost']])}
+  function peHead(){
+    var row=$('pe-tbl')&&$('pe-tbl').querySelector('thead tr'); if(!row)return;
+    row.innerHTML=peCols().map(function(c){var n=['employee','employee_name','farm'].indexOf(c[0])<0;return '<th'+(n?' class="n"':'')+' data-k="'+esc(c[0])+'"'+(c[0]==='cost'?' id="pe-cost-h"':'')+'>'+esc(c[1])+'</th>'}).join('');
+  }
   var peSort={key:'missed',dir:-1};
   function peRows(){
     var q=($('pe-search').value||'').toLowerCase().trim(), rows=((fc&&fc.period&&fc.period.employees)||[]).map(function(r){
@@ -688,9 +692,9 @@
     $('pe-cost-h').textContent='Cost'+curLbl();
     Array.prototype.forEach.call(document.querySelectorAll('#pe-tbl thead th[data-k]'),function(th){th.classList.toggle('s',th.dataset.k===peSort.key);th.classList.toggle('asc',th.dataset.k===peSort.key&&peSort.dir>0);th.classList.toggle('desc',th.dataset.k===peSort.key&&peSort.dir<0)});
     var html=rows.slice(0,3000).map(function(r){
-      return '<tr><td>'+empLink(r.employee)+'</td><td>'+esc(r.employee_name)+'</td><td>'+esc(r.farm||'—')+'</td><td class="n">'+fmt(r.expected)+'</td><td class="n exp">'+fmt(r.eaten)+'</td><td class="n'+(r.missed?' neg':'')+'">'+fmt(r.missed)+'</td><td class="n">'+fmt(r.present)+'</td><td class="n">'+fmt(r.Breakfast)+'</td><td class="n">'+fmt(r.Lunch)+'</td><td class="n">'+fmt(r.Supper)+'</td><td class="n">'+(P.priced?money(r.cost):'—')+'</td></tr>';
+      return '<tr><td>'+empLink(r.employee)+'</td><td>'+esc(r.employee_name)+'</td><td>'+esc(r.farm||'—')+'</td><td class="n">'+fmt(r.expected)+'</td><td class="n exp">'+fmt(r.eaten)+'</td><td class="n'+(r.missed?' neg':'')+'">'+fmt(r.missed)+'</td><td class="n">'+fmt(r.present)+'</td>'+MEALS.map(function(m){return '<td class="n">'+fmt(r[m])+'</td>'}).join('')+'<td class="n">'+(P.priced?money(r.cost):'—')+'</td></tr>';
     }).join('');
-    $('pe-body').innerHTML=html||'<tr><td colspan="11" class="empty">No employees</td></tr>';
+    $('pe-body').innerHTML=html||'<tr><td colspan="'+peCols().length+'" class="empty">No employees</td></tr>';
   }
 
   // ── Excel export (SheetJS, same helper as Attendance Insights) ──
@@ -754,7 +758,7 @@
     $('p-search').addEventListener('input',renderPunches);
     $('e-search').addEventListener('input',renderEmployees);
     $('pe-search').addEventListener('input',renderPeriodEmployees);
-    $('pe-xls').addEventListener('click',function(){if(fc)excel('period_employees_'+pr(fc.period),'Employees',PE_COLS,peRows())});
+    $('pe-xls').addEventListener('click',function(){if(fc)excel('period_employees_'+pr(fc.period),'Employees',peCols(),peRows())});
     $('pe-tbl').querySelector('thead').addEventListener('click',function(e){var th=e.target.closest('th[data-k]');if(!th)return;var k=th.dataset.k;peSort=peSort.key===k?{key:k,dir:-peSort.dir}:{key:k,dir:(['employee','employee_name','farm'].indexOf(k)>=0?1:-1)};renderPeriodEmployees()});
     $('e-meal').addEventListener('change',renderEmployees);
     $('e-multi').addEventListener('click',function(){multiOnly=!multiOnly;renderEmployees()});

@@ -4,7 +4,7 @@
 """What one company's (or one unit's) employees ate in one payroll period, and
 who pays for it.
 
-Each meal is priced from Daily Meal Cost for its date and the employee's unit
+Each meal is priced from the Daily Meal Cost served that weekday for the employee's unit
 (``canteen_analysis.rate_for``): the contractor is owed the full cost per meal,
 the subsidy is the company's, and the rest is the employee's share. On submit
 every employee's share becomes an Additional Salary under the chosen deduction
@@ -150,7 +150,7 @@ class CanteenDeduction(Document):
 		if self.unpriced_meals:
 			frappe.throw(
 				_(
-					"{0} meals have no Daily Meal Cost for their date. Enter the costs, then Get Meals again."
+					"{0} meals have no Daily Meal Cost served on their day. Tick the days in When Served, then Get Meals again."
 				).format(self.unpriced_meals)
 			)
 		if frappe.db.get_value("Salary Component", self.salary_component, "type") != "Deduction":

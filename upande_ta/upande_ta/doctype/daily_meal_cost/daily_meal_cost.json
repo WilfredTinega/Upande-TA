@@ -1,18 +1,35 @@
 {
  "actions": [],
  "autoname": "naming_series:",
- "creation": "2026-09-26 00:00:00",
+ "creation": "2026-12-17 02:41:28.872519",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "naming_series",
-  "date",
-  "company",
-  "custom_farm",
-  "column_break_dmc",
+  "disabled",
   "title",
+  "column_break_dmc",
+  "company",
+  "column_break_gata",
+  "custom_farm",
+  "column_break_ywez",
+  "served_on",
   "section_break_meals",
-  "meals"
+  "meals",
+  "when_served_tab",
+  "monday",
+  "column_break_esbe",
+  "tuesday",
+  "column_break_guyr",
+  "wednesday",
+  "column_break_suaa",
+  "thursday",
+  "column_break_elus",
+  "friday",
+  "column_break_vwfi",
+  "saturday",
+  "column_break_lseb",
+  "sunday"
  ],
  "fields": [
   {
@@ -25,16 +42,6 @@
    "reqd": 1
   },
   {
-   "default": "Today",
-   "fieldname": "date",
-   "fieldtype": "Date",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Date",
-   "reqd": 1
-  },
-  {
-   "description": "Leave blank for the menu served to every company's canteen.",
    "fieldname": "company",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -45,10 +52,10 @@
   {
    "fieldname": "custom_farm",
    "fieldtype": "Link",
-   "options": "Farm",
-   "label": "Unit",
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "label": "Unit",
+   "options": "Farm"
   },
   {
    "fieldname": "column_break_dmc",
@@ -57,9 +64,21 @@
   {
    "fieldname": "title",
    "fieldtype": "Data",
-   "in_list_view": 1,
    "label": "Title",
    "read_only": 1
+  },
+  {
+   "fieldname": "served_on",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Served On",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled"
   },
   {
    "fieldname": "section_break_meals",
@@ -72,11 +91,90 @@
    "label": "Meals",
    "options": "Daily Meal Cost Item",
    "reqd": 1
+  },
+  {
+   "fieldname": "when_served_tab",
+   "fieldtype": "Tab Break",
+   "label": "When Served"
+  },
+  {
+   "default": "0",
+   "fieldname": "monday",
+   "fieldtype": "Check",
+   "label": "Monday"
+  },
+  {
+   "default": "0",
+   "fieldname": "tuesday",
+   "fieldtype": "Check",
+   "label": "Tuesday"
+  },
+  {
+   "default": "0",
+   "fieldname": "wednesday",
+   "fieldtype": "Check",
+   "label": "Wednesday"
+  },
+  {
+   "default": "0",
+   "fieldname": "thursday",
+   "fieldtype": "Check",
+   "label": "Thursday"
+  },
+  {
+   "default": "0",
+   "fieldname": "friday",
+   "fieldtype": "Check",
+   "label": "Friday"
+  },
+  {
+   "default": "0",
+   "fieldname": "saturday",
+   "fieldtype": "Check",
+   "label": "Saturday"
+  },
+  {
+   "default": "0",
+   "fieldname": "sunday",
+   "fieldtype": "Check",
+   "label": "Sunday"
+  },
+  {
+   "fieldname": "column_break_esbe",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_guyr",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_suaa",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_elus",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_vwfi",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_lseb",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_gata",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_ywez",
+   "fieldtype": "Column Break"
   }
  ],
- "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 02:43:35.261748",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Daily Meal Cost",
@@ -122,7 +220,7 @@
  ],
  "row_format": "Dynamic",
  "show_title_field_in_link": 1,
- "sort_field": "date",
+ "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],
  "title_field": "title",
