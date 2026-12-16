@@ -36,6 +36,7 @@ def _steps():
 		resync_scheduled_jobs,
 	)
 	from upande_ta.upande_ta.doctype.bulk_overtime.bulk_overtime import ensure_overtime_setup
+	from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import ensure_meal_registration_field
 	from upande_ta.upande_ta.overrides.leave_type import ensure_abbreviation_field
 	from upande_ta.upande_ta.overrides.monthly_attendance_sheet import disable_prepared_report
 	from upande_ta.upande_ta.overrides.stock_entry import ensure_biometric_stock_entry_fields
@@ -62,6 +63,7 @@ def _steps():
 		# has to run live.
 		("disable_prepared_report", disable_prepared_report),
 		("ensure_biometric_stock_entry_fields", ensure_biometric_stock_entry_fields),
+		("ensure_meal_registration_field", ensure_meal_registration_field),
 		("ensure_overtime_setup", ensure_overtime_setup),
 		# 4. This app's own orphan sweep. It keeps anything shipped as a file
 		#    under the module folder, which now includes the workspace.
@@ -390,6 +392,7 @@ _SIDEBAR_LAYOUT = (
 	{"type": "Link", "link_type": "Page", "link_to": "canteen-analysis",
 	 "label": "Canteen Analysis", "icon": "utensils"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Daily Meal Cost", "label": "Daily Meal Cost", "icon": "receipt"},
+	{"type": "Link", "link_type": "DocType", "link_to": "Canteen Deduction", "label": "Canteen Deduction", "icon": "wallet"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Employee Attendance Tool", "label": "Employee Attendance Tool"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Employee Checkin", "label": "Employee Checkin", "icon": "pointer"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Shift Request", "label": "Shift Request"},

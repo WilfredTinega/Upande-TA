@@ -58,6 +58,16 @@ class TestDailyMealCostPricing(unittest.TestCase):
 		# the company's own record only covers the day it was entered for
 		self.assertEqual(self.ca.rate_for(self.costs, "2026-09-10", "Karen Roses", "Lunch")["cost"], 70)
 
+	def test_a_units_record_beats_its_companys(self):
+		import datetime
+
+		costs = dict(self.costs)
+		costs[(datetime.date(2026, 9, 9), "Karen Roses", "Lunch", "Unit B")] = {"cost": 60, "menu": "Githeri"}
+		self.assertEqual(self.ca.rate_for(costs, "2026-09-09", "Karen Roses", "Lunch", "Unit B")["cost"], 60)
+		# another unit of the company takes the company's record
+		self.assertEqual(self.ca.rate_for(costs, "2026-09-09", "Karen Roses", "Lunch", "Unit A")["cost"], 90)
+		self.assertEqual(self.ca.day_menu(costs, "2026-09-09", "Karen Roses", "Unit B")["Lunch"], "Githeri")
+
 	def test_missing_day_or_meal_is_unpriced_never_carried_over(self):
 		self.assertIsNone(self.ca.rate_for(self.costs, "2026-09-11", "Kaitet Ltd.", "Lunch"))
 		self.assertIsNone(self.ca.rate_for(self.costs, "2026-09-10", "Kaitet Ltd.", "Breakfast"))
@@ -133,6 +143,63 @@ class TestDailyMealCostRecord(unittest.TestCase):
 		)
 		# another date is fine
 		self._doc("2031-01-03", [("Lunch", "Githeri", 65)]).insert()
+
+	def test_each_unit_has_its_own_record_for_a_date(self):
+		import frappe
+
+		farms = frappe.get_all("Farm", pluck="name", limit=1)
+		if not farms:
+			self.skipTest("no Farm on this site")
+		self._doc("2031-01-04", [("Lunch", "Pilau", 100)]).insert()
+		unit = self._doc("2031-01-04", [("Lunch", "Githeri", 65)])
+		unit.custom_farm = farms[0]
+		unit.insert()
+		again = self._doc("2031-01-04", [("Lunch", "Ugali", 70)])
+		again.custom_farm = farms[0]
+		self.assertRaises(frappe.DuplicateEntryError, again.insert)
+
+	def test_the_subsidy_and_the_cost_to_the_employee_are_read(self):
+		from upande_ta.upande_ta.api import canteen_analysis as ca
+
+		doc = self._doc("2031-01-05", [("Lunch", "Pilau", 100)])
+		doc.meals[0].subsidy_per_employee = 70
+		doc.meals[0].employee_cost = 30
+		doc.insert()
+		rate = ca.rate_for(ca.daily_costs("2031-01-05", "2031-01-05"), "2031-01-05", "", "Lunch")
+		self.assertEqual((rate["cost"], rate["subsidy"], rate["employee_cost"]), (100, 70, 30))
+
+
+class TestMealRegistration(unittest.TestCase):
+	def tearDown(self):
+		import frappe
+
+		frappe.db.rollback()
+
+	def test_only_an_employee_registered_for_meals_can_take_one(self):
+		import frappe
+
+		from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import (
+			REGISTERED_FIELD,
+			ensure_meal_registration_field,
+		)
+
+		ensure_meal_registration_field()
+		employee = frappe.db.get_value("Employee", {"status": "Active"})
+		if not employee:
+			self.skipTest("no active Employee on this site")
+		frappe.db.set_value("Employee", employee, REGISTERED_FIELD, 0)
+		punch = {
+			"doctype": "Meal Checkin",
+			"employee": employee,
+			"log_type": "Lunch",
+			"time": "2031-01-06 12:30:00",
+		}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			frappe.get_doc(punch).insert(ignore_permissions=True)
+		self.assertIn("not registered for meals", str(caught.exception))
+
+		frappe.db.set_value("Employee", employee, REGISTERED_FIELD, 1)
+		self.assertTrue(frappe.get_doc(punch).insert(ignore_permissions=True).name)
 
 
 class TestPunchSequence(unittest.TestCase):

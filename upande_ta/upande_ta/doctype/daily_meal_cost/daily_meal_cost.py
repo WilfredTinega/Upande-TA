@@ -2,8 +2,9 @@
 # For license information, please see license.txt
 """What each meal cost on one date. Every day is a different dish, so a price
 applies to that date only: the Canteen Analysis prices a meal from the record
-for its exact date (the employee's company first, else the blank-company
-record) and leaves it unpriced when there is none."""
+for its exact date (the employee's unit first, then their company's record
+for every unit, else the blank-company record) and leaves it unpriced when
+there is none."""
 
 import frappe
 from frappe import _
@@ -43,6 +44,7 @@ class DailyMealCost(Document):
 			{
 				"date": self.date,
 				"company": self.company or ("is", "not set"),
+				"custom_farm": self.custom_farm or ("is", "not set"),
 				"name": ("!=", self.name),
 			},
 			"name",
@@ -52,7 +54,7 @@ class DailyMealCost(Document):
 				_("{0} already holds the meal costs for {1}{2}.").format(
 					frappe.get_desk_link("Daily Meal Cost", existing),
 					formatdate(self.date),
-					" · " + self.company if self.company else "",
+					"".join(" · " + part for part in (self.company, self.custom_farm) if part),
 				),
 				frappe.DuplicateEntryError,
 			)

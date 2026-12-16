@@ -8,6 +8,7 @@
   "naming_series",
   "date",
   "company",
+  "custom_farm",
   "column_break_dmc",
   "title",
   "section_break_meals",
@@ -42,6 +43,14 @@
    "options": "Company"
   },
   {
+   "fieldname": "custom_farm",
+   "fieldtype": "Link",
+   "options": "Farm",
+   "label": "Unit",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
    "fieldname": "column_break_dmc",
    "fieldtype": "Column Break"
   },
@@ -67,7 +76,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-26 18:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Daily Meal Cost",

@@ -331,7 +331,7 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 				None if dd > getdate(nowdate()) else eaten_by_co.get(dd, {}),
 			)
 		)
-		row["menu"] = day_menu(costs, dd, company)
+		row["menu"] = day_menu(costs, dd, company, farm)
 		dd = getdate(row["date"])
 		future = dd > getdate(nowdate())
 		row["meals"] = None if future else meals.get(dd, 0)
@@ -519,7 +519,7 @@ def _period_forecast(employees, windows, off, leave, employed, scope_sql, scope_
 			counts = meal_counts.setdefault(emp, {})
 			counts[mtype or ""] = counts.get(mtype or "", 0) + 1
 			ec = emp_cost.setdefault(emp, {"cost": 0.0, "unpriced": 0})
-			rate = rate_for(costs, d, by_id[emp].company, mtype)
+			rate = rate_for(costs, d, by_id[emp].company, mtype, by_id[emp].farm)
 			if rate:
 				ec["cost"] += rate["cost"]
 			else:
@@ -709,43 +709,62 @@ def canteen_filters():
 # or costed twice. The period is the payroll window from Biometric Setting ->
 # Payroll Dates that contains the chosen day, per company, so companies with
 # different cycles (e.g. 20th-19th and 21st-20th) each total over their own window.
-# A meal's cost is the Daily Meal Cost for its exact date: the company's record
-# first, else the blank-company one. No record for that meal that day leaves the
+# A meal's cost is the Daily Meal Cost for its exact date: the employee's unit's
+# record first, then the company's record for every unit, else the
+# blank-company one. No record for that meal that day leaves the
 # meal unpriced (shown as such, never guessed from another day).
 
 
 def daily_costs(start, end):
-	"""{(date, company or "", meal type): {"cost", "menu"}} from Daily Meal Cost
-	for start..end, in one query."""
+	"""{(date, company or "", meal type): {"cost", "menu", "subsidy",
+	"employee_cost"}} from Daily Meal Cost for start..end, in one query; a
+	unit's own record is keyed (date, company, meal type, unit)."""
 	if not frappe.db.table_exists("Daily Meal Cost Item"):
 		return {}
+	unit = "IFNULL(p.custom_farm, '')" if frappe.db.has_column("Daily Meal Cost", "custom_farm") else "''"
+	extra = (
+		"i.subsidy_per_employee, i.employee_cost"
+		if frappe.db.has_column("Daily Meal Cost Item", "employee_cost")
+		else "NULL, NULL"
+	)
 	out = {}
-	for d, co, meal, cost, menu in frappe.db.sql(
-		"""
-		SELECT p.date, IFNULL(p.company, ''), i.meal_type, i.cost_per_meal, i.menu
+	for d, co, farm, meal, cost, menu, subsidy, employee_cost in frappe.db.sql(
+		f"""
+		SELECT p.date, IFNULL(p.company, ''), {unit}, i.meal_type, i.cost_per_meal, i.menu, {extra}
 		FROM `tabDaily Meal Cost` p
 		JOIN `tabDaily Meal Cost Item` i ON i.parent = p.name AND i.parenttype = 'Daily Meal Cost'
 		WHERE p.date BETWEEN %(start)s AND %(end)s
 		""",
 		{"start": start, "end": end},
 	):
-		out[(getdate(d), co, meal)] = {"cost": flt(cost), "menu": menu or ""}
+		key = (getdate(d), co, meal, farm) if farm else (getdate(d), co, meal)
+		out[key] = {
+			"cost": flt(cost),
+			"menu": menu or "",
+			"subsidy": flt(subsidy),
+			"employee_cost": flt(employee_cost),
+		}
 	return out
 
 
-def rate_for(costs, day, company, meal):
-	"""The cost row for `meal` on exactly `day`: the company's own record, else
-	the blank-company record. None means the meal is unpriced -- a day's price
-	never carries over to another day, every day is a different dish."""
+def rate_for(costs, day, company, meal, farm=""):
+	"""The cost row for `meal` on exactly `day`: the unit's own record, else the
+	company's record for every unit, else the blank-company record. None means
+	the meal is unpriced -- a day's price never carries over to another day,
+	every day is a different dish."""
 	day = getdate(day)
-	return costs.get((day, company or "", meal)) or costs.get((day, "", meal))
+	return (
+		(costs.get((day, company or "", meal, farm)) if farm else None)
+		or costs.get((day, company or "", meal))
+		or costs.get((day, "", meal))
+	)
 
 
-def day_menu(costs, day, company):
+def day_menu(costs, day, company, farm=""):
 	"""{meal type: menu} served on `day`."""
 	out = {}
 	for m in MEALS:
-		rate = rate_for(costs, day, company, m)
+		rate = rate_for(costs, day, company, m, farm)
 		if rate:
 			out[m] = rate["menu"]
 	return out
@@ -842,7 +861,7 @@ def build_meals(on_date, company="", farm=""):
 				pm["meals"] += 1
 				day["meals"] += 1
 				day["by_meal"][r.meal or ""] = day["by_meal"].get(r.meal or "", 0) + 1
-				rate = rate_for(costs, d, co, r.meal)
+				rate = rate_for(costs, d, co, r.meal, r.farm)
 				if rate:
 					day["cost"] += rate["cost"]
 					pm["cost"] += rate["cost"]
@@ -914,7 +933,7 @@ def build_meals(on_date, company="", farm=""):
 			}
 			row["employees"] = len(row["employees"])
 			row["future"] = d > getdate(nowdate())
-			row["menu"] = day_menu(costs, d, company)
+			row["menu"] = day_menu(costs, d, company, farm)
 			if row["unpriced"]:
 				tot["unpriced_days"] += 1
 			days.append(row)
@@ -1116,7 +1135,7 @@ def build_employee(employee, on_date, meal="Lunch"):
 		if (d, r.meal) not in seen:
 			seen.add((d, r.meal))
 			pm["meals"] += 1
-			rate = rate_for(costs, d, emp.company, r.meal)
+			rate = rate_for(costs, d, emp.company, r.meal, emp.farm)
 			if rate:
 				pm["cost"] += rate["cost"]
 			else:
@@ -1150,7 +1169,7 @@ def build_employee(employee, on_date, meal="Lunch"):
 		day["punches"] = punches_by_day.get(day["date"], [])
 		day["attendance"] = attendance.get(day["date"])
 		day["biometric"] = bio.get(day["date"]) or {"count": 0, "first": None, "last": None}
-		day["menu"] = day_menu(costs, day["date"], emp.company)
+		day["menu"] = day_menu(costs, day["date"], emp.company, emp.farm)
 
 	by_meal = []
 	cost_total = 0.0
