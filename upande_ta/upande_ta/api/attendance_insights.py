@@ -21,6 +21,8 @@ Whitelisted without ``allow_guest``, which preserves the old access rule: a
 signed-in session is required and the caller's own permissions still apply.
 """
 
+import datetime
+
 import frappe
 from frappe.utils.caching import request_cache
 
@@ -555,6 +557,137 @@ def attendance_dashboard_data():
 	}
 
 
+def clock(value):
+	"""A Shift Type time as HH:MM:SS. MySQL TIME arrives as a timedelta, whose
+	str() drops the leading zero ("6:00:00"), and these are compared as text
+	against the clock: "15:57:00" >= "6:00:00" is False, so a night shift that
+	ended at 06:00 read as still running all day."""
+	if value is None or value == "":
+		return None
+	h, m, s = (str(value).split(" ")[-1].split(":") + ["0", "0"])[:3]
+	return f"{int(h):02d}:{int(m):02d}:{int(float(s)):02d}"
+
+
+WORKED_MAX_DAYS = 92
+# punches within this many hours of the first punch of a shift belong to that
+# shift: a day shift (07:00 → 16:00) and a night shift (21:00 → 06:00) are
+# each one shift, the next day's clock-in starts a new one
+WORKED_SHIFT_SPAN_HOURS = 16
+
+
+def days_worked(from_date, to_date, farm, company, emptype, allowed_companies):
+	"""Per employee between from_date and to_date (inclusive): the shifts they
+	clocked, the hours between the first and last punch of each shift, the
+	shifts with a single punch, and the days marked present. A shift belongs
+	to the date it started, so a night shift's morning clock-out is not a
+	second day."""
+	from_date = frappe.utils.getdate(from_date)
+	to_date = frappe.utils.getdate(to_date)
+	if to_date < from_date:
+		from_date, to_date = to_date, from_date
+	if (to_date - from_date).days >= WORKED_MAX_DAYS:
+		from_date = frappe.utils.add_days(to_date, -(WORKED_MAX_DAYS - 1))
+
+	where = ""
+	params = {"w_from": from_date, "w_to": to_date}
+	if farm:
+		where += " AND TRIM(e.custom_farm) = TRIM(%(w_farm)s)"
+		params["w_farm"] = farm
+	cond, cparams = scope_where(company, allowed_companies, "e", "w_company")
+	if cond:
+		where += " AND " + cond
+		params.update(cparams)
+	if emptype:
+		where += " AND FIND_IN_SET(e.employment_type, %(w_emptype)s)"
+		params["w_emptype"] = emptype
+
+	emps = frappe.db.sql(
+		"""
+		SELECT e.name AS employee, e.employee_name,
+			   COALESCE(NULLIF(TRIM(e.custom_farm), ''), '') AS farm,
+			   COALESCE(e.department, '') AS department,
+			   COALESCE(e.employment_type, '') AS employment_type
+		FROM `tabEmployee` e
+		WHERE (e.status = 'Active' OR e.relieving_date >= %(w_from)s)
+		"""
+		+ where
+		+ " ORDER BY e.employee_name",
+		params,
+		as_dict=True,
+	)
+	if not emps:
+		return {"from_date": str(from_date), "to_date": str(to_date), "rows": []}
+
+	punches = {}
+	for r in frappe.db.sql(
+		"""
+		SELECT ec.employee, ec.`time`
+		FROM `tabEmployee Checkin` ec
+		JOIN `tabEmployee` e ON e.name = ec.employee
+		WHERE ec.`time` >= %(w_from)s
+		  AND ec.`time` < %(w_to)s + INTERVAL 1 DAY + INTERVAL """
+		+ str(WORKED_SHIFT_SPAN_HOURS)
+		+ """ HOUR
+		  AND (e.status = 'Active' OR e.relieving_date >= %(w_from)s)
+		"""
+		+ where
+		+ " ORDER BY ec.employee, ec.`time`",
+		params,
+		as_dict=True,
+	):
+		punches.setdefault(r.employee, []).append(frappe.utils.get_datetime(r.time))
+
+	present = {}
+	for r in frappe.db.sql(
+		"""
+		SELECT a.employee,
+			   SUM(CASE WHEN a.status IN ('Present', 'Work From Home') THEN 1
+						WHEN a.status = 'Half Day' THEN 0.5 ELSE 0 END) AS days
+		FROM `tabAttendance` a
+		JOIN `tabEmployee` e ON e.name = a.employee
+		WHERE a.docstatus = 1
+		  AND a.attendance_date BETWEEN %(w_from)s AND %(w_to)s
+		  AND (e.status = 'Active' OR e.relieving_date >= %(w_from)s)
+		"""
+		+ where
+		+ " GROUP BY a.employee",
+		params,
+		as_dict=True,
+	):
+		present[r.employee] = float(r.days or 0)
+
+	span = datetime.timedelta(hours=WORKED_SHIFT_SPAN_HOURS)
+	rows = []
+	for emp in emps:
+		shifts = []
+		for t in punches.get(emp.employee, []):
+			if shifts and t - shifts[-1][0] <= span:
+				shifts[-1][1] = t
+				shifts[-1][2] += 1
+			else:
+				shifts.append([t, t, 1])
+		shifts = [s for s in shifts if from_date <= s[0].date() <= to_date]
+		complete = [s for s in shifts if s[2] > 1]
+		seconds = sum((s[1] - s[0]).total_seconds() for s in complete)
+		rows.append(
+			{
+				"employee": emp.employee,
+				"employee_name": emp.employee_name,
+				"farm": emp.farm,
+				"department": emp.department,
+				"employment_type": emp.employment_type,
+				"days_clocked": len({s[0].date() for s in shifts}),
+				"hours": round(seconds / 3600.0, 2),
+				"single_punch": sum(1 for s in shifts if s[2] == 1),
+				"days_present": present.get(emp.employee, 0),
+				"first_in": str(shifts[0][0])[:16] if shifts else "",
+				"last_out": str(complete[-1][1])[:16] if complete else "",
+			}
+		)
+	rows.sort(key=lambda r: (-r["days_clocked"], r["employee_name"] or ""))
+	return {"from_date": str(from_date), "to_date": str(to_date), "rows": rows}
+
+
 @frappe.whitelist()
 def attendance_register():
 	"""The register for one date: present, absent, on leave and rest day, plus late/early detail."""
@@ -614,6 +747,17 @@ def attendance_register():
 				"trend": [{"d": str(r["d"]), "f": r["f"], "n": int(r["n"] or 0)} for r in t_rows],
 				"days": t_days, "to": str(reg_date),
 			}
+			return
+
+		# ── WORKED MODE (worked=1): days and hours per employee between a start
+		# and an end date, for workers paid by the day (casuals, temporary).
+		# Piggybacked here for the same reason as trend=1. ──
+		if (frappe.form_dict.get("worked") or "") == "1":
+			frappe.response["message"] = days_worked(
+				frappe.form_dict.get("from_date") or reg_date,
+				frappe.form_dict.get("to_date") or reg_date,
+				farm, company, emptype, allowed_companies,
+			)
 			return
 
 		# ── LOST HOURS MODE (lost=1): per-employee working time lost over a
@@ -1059,8 +1203,8 @@ def attendance_register():
 		shift_start_map = {}
 		shift_end_map = {}
 		for sr in frappe.db.sql("SELECT name, start_time, end_time FROM `tabShift Type`", as_dict=True):
-			shift_start_map[sr["name"]] = str(sr["start_time"]) if sr["start_time"] else None
-			shift_end_map[sr["name"]] = str(sr["end_time"]) if sr["end_time"] else None
+			shift_start_map[sr["name"]] = clock(sr["start_time"])
+			shift_end_map[sr["name"]] = clock(sr["end_time"])
 		night_pending = []
 		now_t = str(frappe.utils.nowtime())[:8]
 		# full clock, for windows that cross midnight (a night shift booked
