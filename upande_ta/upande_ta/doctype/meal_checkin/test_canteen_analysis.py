@@ -225,7 +225,32 @@ class TestMealRegistration(unittest.TestCase):
 
 		frappe.db.rollback()
 
-	def test_only_an_employee_registered_for_meals_can_take_one(self):
+	def test_someone_not_registered_is_excluded_as_not_registered(self):
+		import frappe
+
+		from upande_ta.upande_ta.api import canteen_analysis as ca
+		from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import (
+			REGISTERED_FIELD,
+			ensure_meal_registration_field,
+		)
+
+		ensure_meal_registration_field()
+		emp = frappe.db.get_value("Employee", {"status": "Active"}, ["name", "company"], as_dict=True)
+		if not emp:
+			self.skipTest("no active Employee on this site")
+
+		def registered():
+			rows = ca._employees(emp.company, "", None, "2000-01-01", "2099-12-31")
+			return next(e.registered for e in rows if e.employee == emp.name)
+
+		frappe.db.set_value("Employee", emp.name, REGISTERED_FIELD, 0)
+		self.assertEqual(ca.classify(None, None, registered()), ca.NOT_REGISTERED)
+		# not registered wins over an off day or leave
+		self.assertEqual(ca.classify("Weekly Off", "Annual Leave", registered()), ca.NOT_REGISTERED)
+		frappe.db.set_value("Employee", emp.name, REGISTERED_FIELD, 1)
+		self.assertIsNone(ca.classify(None, None, registered()))
+
+	def test_a_punch_by_someone_not_registered_is_kept_and_flagged(self):
 		import frappe
 
 		from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import (
@@ -244,12 +269,10 @@ class TestMealRegistration(unittest.TestCase):
 			"log_type": "Lunch",
 			"time": "2031-01-06 12:30:00",
 		}
-		with self.assertRaises(frappe.ValidationError) as caught:
-			frappe.get_doc(punch).insert(ignore_permissions=True)
-		self.assertIn("not registered for meals", str(caught.exception))
+		self.assertEqual(frappe.get_doc(punch).insert(ignore_permissions=True).not_registered, 1)
 
 		frappe.db.set_value("Employee", employee, REGISTERED_FIELD, 1)
-		self.assertTrue(frappe.get_doc(punch).insert(ignore_permissions=True).name)
+		self.assertEqual(frappe.get_doc(punch).insert(ignore_permissions=True).not_registered, 0)
 
 
 class TestPunchSequence(unittest.TestCase):

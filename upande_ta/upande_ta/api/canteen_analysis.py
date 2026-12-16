@@ -49,14 +49,18 @@ MAX_AHEAD = 14
 OFF_DAY = "off_day"
 SICK = "sick"
 LEAVE = "leave"
+NOT_REGISTERED = "not_registered"
 
 
 def is_sick_leave_type(leave_type):
 	return "sick" in (leave_type or "").lower()
 
 
-def classify(off_day, leave_type):
-	"""The one bucket an employee falls in for a day (None = eats)."""
+def classify(off_day, leave_type, registered=True):
+	"""The one bucket an employee falls in for a day (None = eats). Someone not
+	registered for meals never eats, whatever the day."""
+	if not registered:
+		return NOT_REGISTERED
 	if off_day:
 		return OFF_DAY
 	if leave_type:
@@ -70,7 +74,13 @@ def classify(off_day, leave_type):
 
 
 def _employees(company, farm, allowed, start, end):
-	"""Active employees in scope who are employed at some point in start..end."""
+	"""Active employees in scope who are employed at some point in start..end,
+	with `registered` 1 when ticked Registered for Meals."""
+	from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import REGISTERED_FIELD
+
+	registered = (
+		f"IFNULL(e.`{REGISTERED_FIELD}`, 0)" if frappe.db.has_column("Employee", REGISTERED_FIELD) else "1"
+	)
 	conds = ["e.status = 'Active'"]
 	params = {"start": start, "end": end}
 	cond, cparams = company_where(company, allowed, "e", "company")
@@ -86,7 +96,7 @@ def _employees(company, farm, allowed, start, end):
 		f"""
 		SELECT e.name AS employee, e.employee_name, e.company,
 			IFNULL(e.custom_farm, '') AS farm, e.designation, e.department,
-			e.date_of_joining, e.relieving_date
+			e.date_of_joining, e.relieving_date, {registered} AS registered
 		FROM `tabEmployee` e
 		WHERE {" AND ".join(conds)}
 		ORDER BY e.company, e.custom_farm, e.employee_name
@@ -274,14 +284,14 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 	days = []
 	d = start
 	while d <= end:
-		row = {"date": str(d), "active": 0, "expected": 0, OFF_DAY: 0, SICK: 0, LEAVE: 0}
+		row = {"date": str(d), "active": 0, "expected": 0, OFF_DAY: 0, SICK: 0, LEAVE: 0, NOT_REGISTERED: 0}
 		exp_by_co = {}
 		for e in employees:
 			if not employed(e, d):
 				continue
 			row["active"] += 1
 			lv = leave.get(e.employee, {}).get(d)
-			bucket = classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"])
+			bucket = classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"], e.registered)
 			if bucket:
 				row[bucket] += 1
 			else:
@@ -342,18 +352,27 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 
 	# the chosen day: groups and the excluded employees
 	groups = {}
-	excluded = {OFF_DAY: [], SICK: [], LEAVE: []}
+	excluded = {OFF_DAY: [], SICK: [], LEAVE: [], NOT_REGISTERED: []}
 	for e in employees:
 		if not employed(e, on_date):
 			continue
 		g = groups.setdefault(
 			(e.company, e.farm),
-			{"company": e.company, "farm": e.farm, "active": 0, "expected": 0, OFF_DAY: 0, SICK: 0, LEAVE: 0},
+			{
+				"company": e.company,
+				"farm": e.farm,
+				"active": 0,
+				"expected": 0,
+				OFF_DAY: 0,
+				SICK: 0,
+				LEAVE: 0,
+				NOT_REGISTERED: 0,
+			},
 		)
 		g["active"] += 1
 		off_desc = off.get(e.employee, {}).get(on_date)
 		lv = leave.get(e.employee, {}).get(on_date)
-		bucket = classify(off_desc, lv and lv["leave_type"])
+		bucket = classify(off_desc, lv and lv["leave_type"], e.registered)
 		if not bucket:
 			g["expected"] += 1
 			continue
@@ -368,6 +387,8 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 		}
 		if bucket == OFF_DAY:
 			rec["detail"] = off_desc
+		elif bucket == NOT_REGISTERED:
+			rec["detail"] = "Not Registered"
 		else:
 			rec.update(
 				detail=lv["leave_type"],
@@ -376,6 +397,28 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 				to_date=str(lv["to_date"]),
 			)
 		excluded[bucket].append(rec)
+
+	# who ate the meal on the chosen day without being registered
+	unregistered = excluded[NOT_REGISTERED]
+	if unregistered and on_date <= getdate(nowdate()):
+		ate = set(
+			frappe.db.sql_list(
+				"""
+				SELECT DISTINCT employee FROM `tabMeal Checkin`
+				WHERE docstatus < 2 AND log_type = %(meal)s AND time >= %(d)s AND time < %(d1)s
+					AND employee IN %(emps)s
+				""",
+				{
+					"meal": meal,
+					"d": on_date,
+					"d1": add_days(on_date, 1),
+					"emps": tuple(r["employee"] for r in unregistered),
+				},
+			)
+		)
+		for r in unregistered:
+			r["ate"] = "Yes" if r["employee"] in ate else ""
+		unregistered.sort(key=lambda r: (not r["ate"], r["employee_name"] or ""))
 
 	# actual meals on the chosen day, per group
 	if on_date <= getdate(nowdate()):
@@ -395,6 +438,8 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 			g.setdefault("meals", 0)
 
 	summary = next((r for r in days if r["date"] == str(on_date)), None)
+	if summary is not None:
+		summary["not_registered_ate"] = sum(1 for r in unregistered if r.get("ate"))
 	return {
 		"period": _period_forecast(
 			employees, windows, off, leave, employed, scope_sql, scope_params, meal, costs
@@ -556,7 +601,7 @@ def _period_forecast(employees, windows, off, leave, employed, scope_sql, scope_
 			if not future and e.employee in eaters:
 				row["eaten"] += 1
 			lv = leave.get(e.employee, {}).get(d)
-			if classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"]):
+			if classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"], e.registered):
 				continue
 			expected += 1
 			exp_by_co[e.company] = exp_by_co.get(e.company, 0) + 1
@@ -1052,7 +1097,7 @@ def punches_by_employee(punches):
 	return rows
 
 
-def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None):
+def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None, registered=True):
 	"""Day-by-day lunch record for one employee.
 
 	`off` is {date: description} of off days, `leave` {date: {leave_type, name}}
@@ -1071,9 +1116,11 @@ def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None
 			status, detail = "not_employed", None
 		else:
 			lv = leave.get(d)
-			bucket = classify(off.get(d), lv and lv["leave_type"])
+			bucket = classify(off.get(d), lv and lv["leave_type"], registered)
 			if bucket == OFF_DAY:
 				status, detail = OFF_DAY, off.get(d)
+			elif bucket == NOT_REGISTERED:
+				status, detail = NOT_REGISTERED, None
 			elif bucket:
 				status, detail = bucket, lv["leave_type"]
 			else:
@@ -1105,9 +1152,16 @@ def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None
 			"off_day": sum(1 for x in past if x["status"] == OFF_DAY),
 			"sick": sum(1 for x in past if x["status"] == SICK),
 			"leave": sum(1 for x in past if x["status"] == LEAVE),
+			"not_registered": sum(1 for x in past if x["status"] == NOT_REGISTERED),
 			"upcoming": sum(1 for x in days if x["outcome"] == "upcoming"),
 		},
 	}
+
+
+def _is_registered(employee):
+	from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import is_registered
+
+	return is_registered(employee)
 
 
 def build_employee(employee, on_date, meal="Lunch"):
@@ -1176,7 +1230,17 @@ def build_employee(employee, on_date, meal="Lunch"):
 		if r.meal == meal:
 			ate.add(d)
 
-	record = employee_days(start, end, nowdate(), off, leave, ate, emp.date_of_joining, emp.relieving_date)
+	record = employee_days(
+		start,
+		end,
+		nowdate(),
+		off,
+		leave,
+		ate,
+		emp.date_of_joining,
+		emp.relieving_date,
+		registered=_is_registered(emp.employee),
+	)
 	attendance = {
 		str(getdate(d)): st
 		for d, st in frappe.db.sql(

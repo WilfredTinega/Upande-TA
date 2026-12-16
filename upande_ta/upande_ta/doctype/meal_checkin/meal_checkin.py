@@ -1,9 +1,9 @@
 # Copyright (c) 2026, Upande and contributors
 # For license information, please see license.txt
 
-"""One meal punch. Only an employee ticked Registered for Meals can take a
-meal: a punch by anyone else is refused, so the canteen device turns them
-away."""
+"""One meal punch. A punch by an employee not ticked Registered for Meals is
+still saved and served, marked Not Registered, so the Canteen Analysis shows
+who is eating without being registered."""
 
 import frappe
 from frappe import _
@@ -45,12 +45,5 @@ def is_registered(employee) -> bool:
 
 class MealCheckin(Document):
 	def validate(self):
-		if self.is_new() and self.employee and not is_registered(self.employee):
-			frappe.throw(
-				_("{0} is not registered for meals.").format(
-					frappe.bold(
-						frappe.db.get_value("Employee", self.employee, "employee_name") or self.employee
-					)
-				),
-				title=_("Not Registered for Meals"),
-			)
+		if self.is_new() and self.employee:
+			self.not_registered = 0 if is_registered(self.employee) else 1
