@@ -49,6 +49,14 @@ itself when it is submitted — upande_payroll's rule where that app is
 installed, HRMS's own otherwise — and creates the Additional Salary that
 payroll picks up.
 
+A row ticked **Leave** (taken from the employee's row on the Overtime Request,
+and changeable here until submit) is never paid. Its Actual Worked Hours go
+into the employee's **Overtime Leave Bank** as worked, and once the bank holds
+8h a Compensatory Leave Request is raised for approval on its own; what is
+under a day stays banked for the next batch. Cancelling the batch takes the
+hours back out, unless a request already holds them. See
+:meth:`BulkOvertime.bank_leave_hours`.
+
 Nothing here is a policy constant. The **Overtime Type** named on the approved
 request carries the rate — its standard, weekend and public-holiday multipliers
 and its Maximum Overtime Hours Allowed. The shift length that overtime starts
@@ -228,7 +236,14 @@ class BulkOvertime(Document):
 				title=_("Not Yet"),
 			)
 
+	def set_banked_hours(self):
+		"""Hours each Leave row will bank: its Actual Worked Hours, as worked.
+		Leave is earned hour for hour; the overtime rate only prices pay."""
+		for row in self.bulk_overtime_entries:
+			row.banked_hours = flt(row.approved_hours, 2) if cint(row.compensate_via_leave) else 0
+
 	def set_totals(self):
+		self.set_banked_hours()
 		rows = self.bulk_overtime_entries
 		self.number_of_employees = len({row.employee for row in rows})
 		self.total_requested_hours = sum(flt(row.requested_hours) for row in rows)
@@ -293,6 +308,11 @@ class BulkOvertime(Document):
 		claimed = self._claimed_elsewhere(requests)
 		blocked = self._employees_with_overlapping_slips({r.employee for r in requests})
 
+		# a Leave tick already on a row (HR's choice) wins over the request's
+		leave_ticks = {
+			(row.employee, str(getdate(row.overtime_date))): cint(row.compensate_via_leave)
+			for row in self.bulk_overtime_entries
+		}
 		typed = {
 			(row.employee, str(getdate(row.overtime_date))): row
 			for row in self.bulk_overtime_entries
@@ -328,6 +348,9 @@ class BulkOvertime(Document):
 					"overtime_request": request.request,
 					"overtime_budget": request.get("budget"),
 					"budget_scope": request.get("budget_scope"),
+					"compensate_via_leave": leave_ticks.get(
+						key, cint(request.get("compensate_via_leave"))
+					),
 				},
 			)
 			kept = typed.get((request.employee, str(getdate(request.overtime_date))))
@@ -686,7 +709,7 @@ class BulkOvertime(Document):
 			select req.name as request, req.overtime_date,
 				coalesce(req.to_date, req.overtime_date) as request_to_date,
 				req.overtime_type, row.employee, row.employee_name, row.requested_hours,
-				row.already_requested_dates
+				row.already_requested_dates, row.compensate_via_leave
 			from `tabOvertime Request` req
 			join `tabOvertime Request Employee` row
 				on row.parent = req.name and row.parenttype = 'Overtime Request'
@@ -773,6 +796,7 @@ class BulkOvertime(Document):
 							employee=request.employee,
 							employee_name=request.employee_name,
 							requested_hours=hours,
+							compensate_via_leave=cint(request.get("compensate_via_leave")),
 						)
 					)
 				date = add_days(date, 1)
@@ -1321,11 +1345,12 @@ class BulkOvertime(Document):
 			shift_type = shift_types.get(row.shift)
 			day_punches = punches.get((row.employee, date)) or []
 			first_in = record.in_time if record else None
-			if record and _labels_decide(shift_type) and len(day_punches) >= 2:
+			if record and len(day_punches) >= 2 and (_labels_decide(shift_type) or worked <= 0):
 				# The shift reads IN/OUT labels strictly, and readers mislabel
 				# scans: IN, IN or OUT, OUT leaves HRMS with no hours at all.
-				# The first punch is the arrival and the last the departure,
-				# whatever they are labelled.
+				# Or the attendance has no hours because the exit was synced
+				# after it was marked. Either way the first punch is the
+				# arrival and the last the departure, whatever their label.
 				first_in = day_punches[0]
 				worked = round((day_punches[-1] - first_in).total_seconds() / 3600, 4)
 			self._worked[id(row)] = worked
@@ -1790,7 +1815,56 @@ class BulkOvertime(Document):
 
 	def on_submit(self):
 		self.create_overtime_slips()
+		self.bank_leave_hours()
 		self.update_budget_usage()
+
+	def bank_leave_hours(self):
+		"""Put every Leave row's hours in the employee's Overtime Leave Bank, one
+		movement per row, dated the overtime day, then raise a Compensatory Leave
+		Request for everyone whose bank now holds a full day."""
+		from upande_ta.upande_ta.doctype.overtime_leave_bank.overtime_leave_bank import (
+			BANKED,
+			add_entry,
+			issue_for_employees,
+		)
+
+		banked, employees = 0, set()
+		for row in self.bulk_overtime_entries:
+			if not cint(row.compensate_via_leave) or flt(row.banked_hours) <= 0:
+				continue
+			add_entry(
+				row.employee, flt(row.banked_hours), BANKED, row.overtime_date, self.doctype, self.name,
+				worked_hours=flt(row.approved_hours), overtime_type=row.overtime_type,
+				remarks=_("{0}h worked on {1}").format(
+					flt(row.approved_hours, 2), frappe.format(row.overtime_date, "Date")
+				),
+			)
+			banked += 1
+			employees.add(row.employee)
+		if banked:
+			frappe.msgprint(
+				_("{0} row(s) banked as leave in the Overtime Leave Bank.").format(banked),
+				indicator="blue", alert=True,
+			)
+			issue_for_employees(employees, self.doctype, self.name, self.to_date)
+
+	def unbank_leave_hours(self):
+		"""Take this batch's hours back out of the banks. Refused, naming the
+		employee, when a Compensatory Leave Request already holds them."""
+		from upande_ta.upande_ta.doctype.overtime_leave_bank.overtime_leave_bank import (
+			BANKED,
+			REVERSAL,
+			add_entry,
+		)
+
+		for row in self.bulk_overtime_entries:
+			if not cint(row.compensate_via_leave) or flt(row.banked_hours) <= 0:
+				continue
+			add_entry(
+				row.employee, -flt(row.banked_hours), REVERSAL, row.overtime_date, self.doctype, self.name,
+				reversal_of=BANKED, worked_hours=-flt(row.approved_hours), overtime_type=row.overtime_type,
+				remarks=_("Bulk Overtime cancelled"),
+			)
 
 	def create_overtime_slips(self):
 		"""One Overtime Slip per employee, one line per date. Submitting a slip
@@ -1801,7 +1875,8 @@ class BulkOvertime(Document):
 
 		by_employee = {}
 		for row in self.bulk_overtime_entries:
-			if flt(row.approved_hours) > 0:
+			# a Leave row is banked by bank_leave_hours, not paid
+			if flt(row.approved_hours) > 0 and not cint(row.compensate_via_leave):
 				by_employee.setdefault(row.employee, []).append(row)
 
 		errors = []
@@ -1861,6 +1936,7 @@ class BulkOvertime(Document):
 		"""Cancel this batch's Overtime Slips and the Additional Salary each one
 		created. An Additional Salary already in a submitted Salary Slip refuses
 		to cancel, which is right: that overtime has been paid."""
+		self.unbank_leave_hours()
 		slips = frappe.get_all(
 			"Overtime Slip", filters={"custom_bulk_overtime": self.name, "docstatus": 1}, pluck="name"
 		)
@@ -2062,11 +2138,18 @@ def _punches_by_day(days, shift_types, from_date, to_date) -> dict:
 
 	A day's punches are the ones linked to its attendance; failing that, those
 	inside the shift's check-in window (the calendar day without a shift).
+
+	When the attendance holds only one punch, the punches in the window that
+	no attendance claimed are added to it. That is the exit scan the device
+	synced after auto-attendance had already marked the day (HRMS then skips
+	the late punch and leaves it unlinked), or one that carried no shift
+	because the Shift Assignment was entered afterwards. Without it the day
+	reads as a missing clock-out although the scanner has the departure.
 	"""
 	employees = list({employee for employee, _date, _attendance in days})
 	if not employees:
 		return {}
-	by_attendance, by_employee = {}, {}
+	by_attendance, by_employee, unlinked = {}, {}, {}
 	for checkin in frappe.get_all(
 		"Employee Checkin",
 		filters={
@@ -2078,15 +2161,23 @@ def _punches_by_day(days, shift_types, from_date, to_date) -> dict:
 	):
 		if checkin.attendance:
 			by_attendance.setdefault(checkin.attendance, []).append(checkin.time)
+		else:
+			unlinked.setdefault(checkin.employee, []).append(checkin.time)
 		by_employee.setdefault(checkin.employee, []).append(checkin.time)
 
 	found = {}
 	for employee, date, attendance in days:
-		punches = by_attendance.get(attendance.name) if attendance and attendance.name else None
-		if not punches:
+		punches = list(by_attendance.get(attendance.name) or []) if attendance and attendance.name else []
+		if len(punches) < 2:
 			shift = shift_types.get(attendance.shift) if attendance and attendance.shift else None
 			start, end = _shift_window(date, shift)
-			punches = [t for t in by_employee.get(employee, []) if start <= t <= end]
+			if not punches:
+				punches = [t for t in by_employee.get(employee, []) if start <= t <= end]
+			else:
+				# one linked punch: add the exit HRMS never attached
+				punches = sorted(
+					set(punches) | {t for t in unlinked.get(employee, []) if start <= t <= end}
+				)
 		found[(employee, date)] = punches
 	return found
 

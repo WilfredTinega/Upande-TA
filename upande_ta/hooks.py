@@ -116,12 +116,33 @@ override_doctype_class = {
 	"Employee Checkin": "upande_ta.upande_ta.overrides.employee_checkin.UpandeEmployeeCheckin",
 }
 
+# Layered over the doctype's class (HRMS', or another app's override of it),
+# so requests raised by the Overtime Leave Bank take their days from the bank.
+extend_doctype_class = {
+	"Compensatory Leave Request": [
+		"upande_ta.upande_ta.overrides.compensatory_leave_request.OvertimeBankCompensatoryLeaveRequest"
+	],
+}
+
+# The bank's history names the request or batch behind each movement. Deleting
+# a draft request (its hours go back to the bank) must not be blocked by that.
+ignore_links_on_delete = ["Overtime Leave Bank", "Overtime Leave Bank Entry"]
+
 doc_events = {
+	"Compensatory Leave Request": {
+		"on_update": "upande_ta.upande_ta.overrides.compensatory_leave_request.on_update",
+		"on_trash": "upande_ta.upande_ta.overrides.compensatory_leave_request.on_trash",
+	},
 	# HRMS' "Frappe HR" icon imported between migrates is renamed "HR"
 	"Desktop Icon": {
 		"after_insert": "upande_ta.upande_ta.overrides.apps_screen.on_desktop_icon_insert",
 	},
 	"Employee Checkin": {"validate": "upande_ta.upande_ta.overrides.employee_checkin.prevent_duplicate"},
+	# An approved end-of-day Gate Pass makes the day Present (Biometric Setting switch).
+	"Attendance": {
+		"validate": "upande_ta.upande_ta.gate_pass_attendance.on_attendance_validate",
+		"after_insert": "upande_ta.upande_ta.gate_pass_attendance.on_attendance_after_insert",
+	},
 	"Employee": {
 		"before_save": "upande_ta.upande_ta.overrides.employee.set_attendance_device_id",
 		"after_insert": "upande_ta.upande_ta.overrides.employee.set_attendance_device_id",
