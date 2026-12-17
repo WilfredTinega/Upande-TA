@@ -36,9 +36,10 @@ def _steps():
 		resync_scheduled_jobs,
 	)
 	from upande_ta.upande_ta.doctype.bulk_overtime.bulk_overtime import ensure_overtime_setup
-	from upande_ta.upande_ta.overtime_leave_setup import ensure_overtime_leave_bank_setup
 	from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import ensure_meal_registration_field
 	from upande_ta.upande_ta.doctype.meal_type.meal_type import ensure_meal_types
+	from upande_ta.upande_ta.gate_pass_attendance import ensure_gate_pass_checkin_field
+	from upande_ta.upande_ta.overtime_leave_setup import ensure_overtime_leave_bank_setup
 	from upande_ta.upande_ta.overrides.leave_type import ensure_abbreviation_field
 	from upande_ta.upande_ta.overrides.monthly_attendance_sheet import disable_prepared_report
 	from upande_ta.upande_ta.overrides.stock_entry import ensure_biometric_stock_entry_fields
