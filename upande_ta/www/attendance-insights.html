@@ -51,12 +51,17 @@
     </div>
   </div>
   <div class="filt">
-    <label class="r-date-lbl">Date</label>
+    <label class="r-date-lbl" id="r-date-lbl">Date</label>
     <div id="r-date" class="filt-date"></div>
+    <label class="r-date-lbl r-range" for="r-start">From</label>
+    <div class="filt-date r-range"><span class="fdate" id="r-start-ctl"></span><input type="hidden" id="r-start"></div>
+    <label class="r-date-lbl r-range" for="r-end">To</label>
+    <div class="filt-date r-range"><span class="fdate" id="r-end-ctl"></span><input type="hidden" id="r-end"></div>
     <input type="hidden" id="r-emptype" value=""><div id="r-emptype-btns" class="emptype-toggle" role="group" aria-label="Employment type"></div>
     <div class="ins-right">
     <select id="r-farm" data-native aria-label="Unit/Division" style="display:none"><option value="">All Units</option></select>
     <div id="r-unit-btns" class="emptype-toggle" role="group" aria-label="Unit/Division"></div>
+    <button type="button" class="btn q" id="btn-pdf" title="Download this view as PDF">&#8595; PDF</button>
     </div>
   </div>
 </div>
@@ -110,6 +115,28 @@
 
   <!-- KPI strip -->
   <div class="kpi-strip" id="r-kpi"></div>
+
+  <!-- days worked between the start and end date (casual / temporary) -->
+  <div class="card" id="r-worked" style="display:none;margin-bottom:14px">
+    <div class="card-head tile-inline-head">
+      <h3>Days Worked</h3>
+      <span class="tag" id="worked-range-tag">&mdash;</span>
+      <span class="ss-host"><input id="worked-search" autocomplete="off" placeholder="Search employee, code, unit…"/></span>
+      <span class="tag" id="worked-count">&mdash;</span>
+      <button class="btn q export-xls" id="worked-xls" title="Download this table to Excel">&#8595; EXCEL</button>
+    </div>
+    <div class="card-body">
+      <div class="tile-inline-wrap">
+        <table class="tile-inline-tbl">
+          <thead><tr>
+            <th>Employee</th><th>Code</th><th>Unit</th><th>Department</th><th>Employment Type</th>
+            <th>Days Clocked</th><th>Hours</th><th>Single Punch</th><th>Days Present</th><th>First In</th><th>Last Out</th>
+          </tr></thead>
+          <tbody id="worked-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 
   <!-- Overview charts: side by side -->
 

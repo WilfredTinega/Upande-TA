@@ -84,7 +84,7 @@
     <div class="card">
       <div class="card-head"><h3>By Unit</h3><span class="tag" id="g-count"></span></div>
       <div class="tbl-wrap"><table class="tbl" id="g-tbl">
-        <thead><tr><th>Company</th><th>Unit</th><th class="n">Active</th><th class="n">Off Day</th><th class="n">Sick Off</th><th class="n">On Leave</th><th class="n">Expected</th><th class="n" id="g-meals-h">Ate</th></tr></thead>
+        <thead><tr><th>Company</th><th>Unit</th><th class="n">Active</th><th class="n">Off Day</th><th class="n">Sick Off</th><th class="n">On Leave</th><th class="n">Not Registered</th><th class="n">Expected</th><th class="n" id="g-meals-h">Ate</th></tr></thead>
         <tbody id="g-body"></tbody>
         <tfoot id="g-foot"></tfoot>
       </table></div>
@@ -92,7 +92,7 @@
     <div class="card">
       <div class="card-head"><h3>Predicted vs Actual</h3><span class="tag" id="d-meal-tag"></span></div>
       <div class="tbl-wrap"><table class="tbl" id="d-tbl">
-        <thead><tr><th>Date</th><th id="d-menu-h">Menu</th><th class="n">Expected</th><th class="n">Off Day</th><th class="n">Sick Off</th><th class="n">On Leave</th><th class="n" id="d-meals-h">Ate</th><th class="n">Present</th><th class="n">Scanned</th><th class="n">Variance</th><th class="n" id="d-fcost-h">Forecast Cost</th><th class="n" id="d-acost-h">Actual Cost</th></tr></thead>
+        <thead><tr><th>Date</th><th id="d-menu-h">Menu</th><th class="n">Expected</th><th class="n">Off Day</th><th class="n">Sick Off</th><th class="n">On Leave</th><th class="n">Not Registered</th><th class="n" id="d-meals-h">Ate</th><th class="n">Present</th><th class="n">Scanned</th><th class="n">Variance</th><th class="n" id="d-fcost-h">Forecast Cost</th><th class="n" id="d-acost-h">Actual Cost</th></tr></thead>
         <tbody id="d-body"></tbody>
       </table></div>
     </div>
@@ -102,6 +102,7 @@
           <button type="button" class="et-btn active" data-tab="off_day">Off Day <span class="cnt" id="x-c-off_day">0</span></button>
           <button type="button" class="et-btn" data-tab="sick">Sick Off <span class="cnt" id="x-c-sick">0</span></button>
           <button type="button" class="et-btn" data-tab="leave">On Leave <span class="cnt" id="x-c-leave">0</span></button>
+          <button type="button" class="et-btn" data-tab="not_registered">Not Registered <span class="cnt" id="x-c-not_registered">0</span></button>
         </div>
         <div class="x-tools">
           <input id="x-search" type="search" placeholder="Search…" aria-label="Search">

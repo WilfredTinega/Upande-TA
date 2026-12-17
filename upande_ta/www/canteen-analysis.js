@@ -3,7 +3,7 @@
   var $=function(id){return document.getElementById(id)};
   var MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  var MEALS=['Breakfast','Lunch','Supper'];
+  var MEALS=['Lunch'];
   var filters={companies:[],today:null,meals:MEALS};
   var fc=null, ml=null;            // forecast + meals payloads
   var view='forecast', xtab='off_day', repeatOnly=false, multiOnly=false, seq=0, selDate=null;
@@ -137,7 +137,7 @@
   function unitLabel(){var f=$('r-farm').value;$('r-unit').textContent=f||''}
   function initFilters(init){
     return get('canteen_filters').then(function(m){
-      filters=m||filters; filters.meals=filters.meals||MEALS;
+      filters=m||filters; filters.meals=(filters.meals&&filters.meals.length)?filters.meals:MEALS; MEALS=filters.meals; peHead();
       var cs=$('r-company');
       cs.innerHTML=(filters.companies.length>1?'<option value="">All Companies</option>':'')+filters.companies.map(function(c){return '<option>'+esc(c.company)+'</option>'}).join('');
       var saved=init.company;
@@ -251,6 +251,7 @@
       h+=tile('off','Off Day',fmt(s.off_day),'',' data-x="off_day"');
       h+=tile('sick','Sick Off',fmt(s.sick),'',' data-x="sick"');
       h+=tile('leaves','On Leave',fmt(s.leave),'',' data-x="leave"');
+      h+=tile('unreg','Not Registered',fmt(s.not_registered),(past&&s.not_registered_ate)?fmt(s.not_registered_ate)+' ate':'',' data-x="not_registered"');
       var pct=(past&&s.expected)?Math.round((s.meals||0)*100/s.expected)+'% of expected':'';
       h+=tile('meals',m+' Eaten',past?fmt(s.meals):'—',pct,' data-view="meals"');
     }else if(view==='meals'&&ml){
@@ -283,9 +284,9 @@
   }
 
   // ── forecast view ──
-  function sumInto(t,g){['active','off_day','sick','leave','expected','meals'].forEach(function(k){t[k]=(t[k]||0)+(g[k]||0)})}
+  function sumInto(t,g){['active','off_day','sick','leave','not_registered','expected','meals'].forEach(function(k){t[k]=(t[k]||0)+(g[k]||0)})}
   function groupRow(cls,a,b,g,past,attrs){
-    return '<tr class="'+cls+'"'+(attrs||'')+'><td>'+a+'</td><td>'+b+'</td><td class="n">'+fmt(g.active)+'</td><td class="n">'+fmt(g.off_day)+'</td><td class="n">'+fmt(g.sick)+'</td><td class="n">'+fmt(g.leave)+'</td><td class="n exp">'+fmt(g.expected)+'</td><td class="n">'+(past?fmt(g.meals):'—')+'</td></tr>';
+    return '<tr class="'+cls+'"'+(attrs||'')+'><td>'+a+'</td><td>'+b+'</td><td class="n">'+fmt(g.active)+'</td><td class="n">'+fmt(g.off_day)+'</td><td class="n">'+fmt(g.sick)+'</td><td class="n">'+fmt(g.leave)+'</td><td class="n">'+fmt(g.not_registered)+'</td><td class="n exp">'+fmt(g.expected)+'</td><td class="n">'+(past?fmt(g.meals):'—')+'</td></tr>';
   }
   function renderGroups(){
     var gs=fc.groups||[], past=fc.date<=today(), html='', total={}, byCo={}, order=[];
@@ -299,7 +300,7 @@
       });
       if(order.length>1&&byCo[co].length>1)html+=groupRow('sub',esc(co),'',sub,past);
     });
-    $('g-body').innerHTML=html||'<tr><td colspan="8" class="empty">No employees</td></tr>';
+    $('g-body').innerHTML=html||'<tr><td colspan="9" class="empty">No employees</td></tr>';
     $('g-foot').innerHTML=gs.length>1?groupRow('','Total','',total,past):'';
     $('g-count').textContent=gs.length+' unit'+(gs.length===1?'':'s');
   }
@@ -315,7 +316,7 @@
       var cls=['click']; if(r.date===fc.date)cls.push('sel'); if(fut)cls.push('future'); if(wd===0||wd===6)cls.push('wknd');
       var fcost=(r.forecast_unpriced&&r.forecast_unpriced===r.expected)?null:r.forecast_cost;
       var acost=fut?null:((r.actual_unpriced&&r.actual_unpriced===r.meals)?null:r.actual_cost);
-      html+='<tr class="'+cls.join(' ')+'" data-date="'+r.date+'"><td>'+label(r.date)+'</td><td>'+(menu?esc(menu):'<span class="pill rep">No cost</span>')+'</td><td class="n exp">'+fmt(r.expected)+'</td><td class="n">'+fmt(r.off_day)+'</td><td class="n">'+fmt(r.sick)+'</td><td class="n">'+fmt(r.leave)+'</td><td class="n">'+(fut?'—':fmt(r.meals))+'</td><td class="n">'+(fut?'—':fmt(r.present))+'</td><td class="n">'+(fut?'—':fmt(r.punched))+'</td><td class="n">'+(fut?'—':v)+'</td><td class="n">'+costCell(fcost,r.forecast_unpriced)+'</td><td class="n">'+costCell(acost,r.actual_unpriced)+'</td></tr>';
+      html+='<tr class="'+cls.join(' ')+'" data-date="'+r.date+'"><td>'+label(r.date)+'</td><td>'+(menu?esc(menu):'<span class="pill rep">No cost</span>')+'</td><td class="n exp">'+fmt(r.expected)+'</td><td class="n">'+fmt(r.off_day)+'</td><td class="n">'+fmt(r.sick)+'</td><td class="n">'+fmt(r.leave)+'</td><td class="n">'+fmt(r.not_registered)+'</td><td class="n">'+(fut?'—':fmt(r.meals))+'</td><td class="n">'+(fut?'—':fmt(r.present))+'</td><td class="n">'+(fut?'—':fmt(r.punched))+'</td><td class="n">'+(fut?'—':v)+'</td><td class="n">'+costCell(fcost,r.forecast_unpriced)+'</td><td class="n">'+costCell(acost,r.actual_unpriced)+'</td></tr>';
     });
     $('d-body').innerHTML=html;
     var sel=$('d-body').querySelector('tr.sel');
@@ -324,7 +325,8 @@
   var XCOLS={
     off_day:[['employee','Employee'],['employee_name','Name'],['company','Company'],['farm','Unit'],['designation','Designation'],['detail','Off Day']],
     sick:[['employee','Employee'],['employee_name','Name'],['company','Company'],['farm','Unit'],['designation','Designation'],['detail','Leave Type'],['from_date','From'],['to_date','To'],['reference','Reference']],
-    leave:[['employee','Employee'],['employee_name','Name'],['company','Company'],['farm','Unit'],['designation','Designation'],['detail','Leave Type'],['from_date','From'],['to_date','To'],['reference','Reference']]
+    leave:[['employee','Employee'],['employee_name','Name'],['company','Company'],['farm','Unit'],['designation','Designation'],['detail','Leave Type'],['from_date','From'],['to_date','To'],['reference','Reference']],
+    not_registered:[['employee','Employee'],['employee_name','Name'],['company','Company'],['farm','Unit'],['designation','Designation'],['department','Department'],['ate','Ate']]
   };
   function xRows(){
     var rows=((fc&&fc.excluded)||{})[xtab]||[], q=($('x-search').value||'').toLowerCase().trim();
@@ -333,6 +335,7 @@
   }
   function xCell(k,r){
     var v=r[k];
+    if(k==='ate')return v?'<span class="pill sick">Ate</span>':'—';
     if(k==='detail'){var cls=xtab==='sick'?'sick':xtab==='leave'?'leave':(v==='Weekly Off'?'':'hol');return '<span class="pill '+cls+'">'+esc(v||'—')+'</span>'}
     if(k==='from_date'||k==='to_date')return v?label(v):'—';
     if(k==='reference'&&v&&/^HR-LAP-/.test(v))return '<a href="/app/leave-application/'+encodeURIComponent(v)+'" target="_blank" rel="noopener">'+esc(v)+'</a>';
@@ -341,7 +344,7 @@
   }
   function renderExcluded(){
     var ex=(fc&&fc.excluded)||{};
-    ['off_day','sick','leave'].forEach(function(k){$('x-c-'+k).textContent=fmt((ex[k]||[]).length)});
+    ['off_day','sick','leave','not_registered'].forEach(function(k){$('x-c-'+k).textContent=fmt((ex[k]||[]).length)});
     Array.prototype.forEach.call(document.querySelectorAll('#x-tabs .et-btn'),function(b){b.classList.toggle('active',b.dataset.tab===xtab)});
     var cols=XCOLS[xtab], rows=xRows();
     $('x-head').innerHTML='<tr>'+cols.map(function(c){return '<th>'+c[1]+'</th>'}).join('')+'</tr>';
@@ -463,7 +466,7 @@
   }
 
   // ── charts ──
-  var C={expected:'#38a160',ate:'#0891b2',short:'#cb2929',off:'#7c3aed',sick:'#cb2929',leave:'#318ad8',Breakfast:'#db2777',Lunch:'#38a160',Supper:'#3730a3',cost:'#3730a3'};
+  var C={expected:'#38a160',ate:'#0891b2',short:'#cb2929',off:'#7c3aed',sick:'#cb2929',leave:'#318ad8',unreg:'#64748b',Breakfast:'#db2777',Lunch:'#38a160',Supper:'#3730a3',cost:'#3730a3'};
   function alpha(hex,a){var n=parseInt(hex.slice(1),16);return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+a+')'}
   var chartDefaultsSet=false;
   function chartDefaults(){
@@ -521,12 +524,12 @@
 
     chartCost(P,days,m,t);
 
-    var s=fc.summary||{}, ex=[s.off_day||0,s.sick||0,s.leave||0];
-    $('ch-excl-tag').textContent=fmt(ex[0]+ex[1]+ex[2])+' · '+label(fc.date);
+    var s=fc.summary||{}, ex=[s.off_day||0,s.sick||0,s.leave||0,s.not_registered||0], exTot=ex[0]+ex[1]+ex[2]+ex[3];
+    $('ch-excl-tag').textContent=fmt(exTot)+' · '+label(fc.date);
     draw('ch-excl',{type:'doughnut',
-      data:{labels:['Off Day','Sick Off','On Leave'],datasets:[{data:ex,backgroundColor:[C.off,C.sick,C.leave],borderColor:'#fff',borderWidth:2,hoverOffset:6}]},
+      data:{labels:['Off Day','Sick Off','On Leave','Not Registered'],datasets:[{data:ex,backgroundColor:[C.off,C.sick,C.leave,C.unreg],borderColor:'#fff',borderWidth:2,hoverOffset:6}]},
       options:{cutout:'62%',plugins:{legend:{position:'right',labels:{usePointStyle:true}}}}
-    },ex[0]+ex[1]+ex[2]>0);
+    },exTot>0);
 
     var gs=(fc.groups||[]).filter(function(g){return g.active}), multi=(fc.groups||[]).some(function(g){return g.company!==(fc.groups[0]||{}).company});
     $('ch-unit-h').textContent='Expected vs Ate by Unit';
@@ -598,7 +601,7 @@
   }
 
   // ── employee drawer (from the left) ──
-  var OUT_LABEL={ate:'Ate',missed:'Missed',today:'Today',upcoming:'',off_day:'Off',sick:'Sick',leave:'Leave',not_employed:''};
+  var OUT_LABEL={ate:'Ate',missed:'Missed',today:'Today',upcoming:'',off_day:'Off',sick:'Sick',leave:'Leave',not_registered:'Not Registered',not_employed:''};
   function openDrawer(emp){
     drEmp=emp; var my=++drSeq;
     $('dr-name').textContent=emp; $('dr-sub').textContent='';
@@ -622,7 +625,7 @@
     drSeq++; $('emp-overlay').classList.remove('open'); $('emp-overlay').setAttribute('aria-hidden','true');
     document.body.style.overflow='';
   }
-  var STATUS_LABEL={expected:'Working',off_day:'Off Day',sick:'Sick Off',leave:'On Leave',not_employed:'Not Employed'};
+  var STATUS_LABEL={expected:'Working',off_day:'Off Day',sick:'Sick Off',leave:'On Leave',not_registered:'Not Registered',not_employed:'Not Employed'};
   function drExcel(d){
     excel('employee_'+d.employee+'_'+d.period.start+'_'+d.period.end,d.employee,[
       ['date','Date',null,'d'],['day','Day',function(x){return WD[parse(x.date).getDay()]}],['status','Day Status',function(x){return x.status==='expected'?'Working':(x.detail||STATUS_LABEL[x.status]||x.status)}],
@@ -670,7 +673,11 @@
   }
 
   // ── payroll period: every employee ──
-  var PE_COLS=[['employee','Employee'],['employee_name','Name'],['farm','Unit'],['expected','Days Expected'],['eaten','Days Ate'],['missed','Days Missed'],['present','Days Present'],['Breakfast','Breakfast'],['Lunch','Lunch'],['Supper','Supper'],['cost','Cost']];
+  function peCols(){return [['employee','Employee'],['employee_name','Name'],['farm','Unit'],['expected','Days Expected'],['eaten','Days Ate'],['missed','Days Missed'],['present','Days Present']].concat(MEALS.map(function(m){return [m,m]}),[['cost','Cost']])}
+  function peHead(){
+    var row=$('pe-tbl')&&$('pe-tbl').querySelector('thead tr'); if(!row)return;
+    row.innerHTML=peCols().map(function(c){var n=['employee','employee_name','farm'].indexOf(c[0])<0;return '<th'+(n?' class="n"':'')+' data-k="'+esc(c[0])+'"'+(c[0]==='cost'?' id="pe-cost-h"':'')+'>'+esc(c[1])+'</th>'}).join('');
+  }
   var peSort={key:'missed',dir:-1};
   function peRows(){
     var q=($('pe-search').value||'').toLowerCase().trim(), rows=((fc&&fc.period&&fc.period.employees)||[]).map(function(r){
@@ -688,9 +695,9 @@
     $('pe-cost-h').textContent='Cost'+curLbl();
     Array.prototype.forEach.call(document.querySelectorAll('#pe-tbl thead th[data-k]'),function(th){th.classList.toggle('s',th.dataset.k===peSort.key);th.classList.toggle('asc',th.dataset.k===peSort.key&&peSort.dir>0);th.classList.toggle('desc',th.dataset.k===peSort.key&&peSort.dir<0)});
     var html=rows.slice(0,3000).map(function(r){
-      return '<tr><td>'+empLink(r.employee)+'</td><td>'+esc(r.employee_name)+'</td><td>'+esc(r.farm||'—')+'</td><td class="n">'+fmt(r.expected)+'</td><td class="n exp">'+fmt(r.eaten)+'</td><td class="n'+(r.missed?' neg':'')+'">'+fmt(r.missed)+'</td><td class="n">'+fmt(r.present)+'</td><td class="n">'+fmt(r.Breakfast)+'</td><td class="n">'+fmt(r.Lunch)+'</td><td class="n">'+fmt(r.Supper)+'</td><td class="n">'+(P.priced?money(r.cost):'—')+'</td></tr>';
+      return '<tr><td>'+empLink(r.employee)+'</td><td>'+esc(r.employee_name)+'</td><td>'+esc(r.farm||'—')+'</td><td class="n">'+fmt(r.expected)+'</td><td class="n exp">'+fmt(r.eaten)+'</td><td class="n'+(r.missed?' neg':'')+'">'+fmt(r.missed)+'</td><td class="n">'+fmt(r.present)+'</td>'+MEALS.map(function(m){return '<td class="n">'+fmt(r[m])+'</td>'}).join('')+'<td class="n">'+(P.priced?money(r.cost):'—')+'</td></tr>';
     }).join('');
-    $('pe-body').innerHTML=html||'<tr><td colspan="11" class="empty">No employees</td></tr>';
+    $('pe-body').innerHTML=html||'<tr><td colspan="'+peCols().length+'" class="empty">No employees</td></tr>';
   }
 
   // ── Excel export (SheetJS, same helper as Attendance Insights) ──
@@ -750,11 +757,11 @@
     });
     $('x-tabs').addEventListener('click',function(e){var b=e.target.closest('.et-btn');if(b){xtab=b.dataset.tab;renderExcluded()}});
     $('x-search').addEventListener('input',renderExcluded);
-    $('x-xls').addEventListener('click',function(){if(fc)excel(xtab+'_'+fc.date,{off_day:'Off Day',sick:'Sick Off',leave:'On Leave'}[xtab],XCOLS[xtab],xRows())});
+    $('x-xls').addEventListener('click',function(){if(fc)excel(xtab+'_'+fc.date,{off_day:'Off Day',sick:'Sick Off',leave:'On Leave',not_registered:'Not Registered'}[xtab],XCOLS[xtab],xRows())});
     $('p-search').addEventListener('input',renderPunches);
     $('e-search').addEventListener('input',renderEmployees);
     $('pe-search').addEventListener('input',renderPeriodEmployees);
-    $('pe-xls').addEventListener('click',function(){if(fc)excel('period_employees_'+pr(fc.period),'Employees',PE_COLS,peRows())});
+    $('pe-xls').addEventListener('click',function(){if(fc)excel('period_employees_'+pr(fc.period),'Employees',peCols(),peRows())});
     $('pe-tbl').querySelector('thead').addEventListener('click',function(e){var th=e.target.closest('th[data-k]');if(!th)return;var k=th.dataset.k;peSort=peSort.key===k?{key:k,dir:-peSort.dir}:{key:k,dir:(['employee','employee_name','farm'].indexOf(k)>=0?1:-1)};renderPeriodEmployees()});
     $('e-meal').addEventListener('change',renderEmployees);
     $('e-multi').addEventListener('click',function(){multiOnly=!multiOnly;renderEmployees()});

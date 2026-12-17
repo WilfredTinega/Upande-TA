@@ -200,3 +200,50 @@ class IntegrationTestMaterialRequestEmployeeQuery(IntegrationTestCase):
 		)
 		names = [r[0] for r in results]
 		self.assertEqual(names.count(emp), 1)
+
+	def test_material_request_without_employees_offers_every_employee(self):
+		mr = _make_material_request_with_items(
+			[{"item_code": "_Test Item", "qty": 10}],
+			material_request_type="Material Transfer",
+		)
+		results = material_request_employee_query(
+			"Employee", "", "name", 0, 1000, {"material_request": mr.name, "item_codes": ["_Test Item"]}
+		)
+		names = [r[0] for r in results]
+		self.assertIn(self.employees[0], names)
+		self.assertIn(self.employees[1], names)
+
+	def test_no_employee_for_issued_item_offers_every_employee(self):
+		emp1, emp2 = self.employees
+		mr = _make_material_request_with_items(
+			[
+				{"item_code": "_Test Item", "qty": 10, "employee": emp1},
+				{"item_code": "_Test Item 2", "qty": 5},
+			],
+			material_request_type="Material Transfer",
+		)
+		results = material_request_employee_query(
+			"Employee", "", "name", 0, 1000, {"material_request": mr.name, "item_codes": ["_Test Item 2"]}
+		)
+		names = [r[0] for r in results]
+		self.assertIn(emp1, names)
+		self.assertIn(emp2, names)
+
+	def test_works_without_issued_via_stock_entry_column(self):
+		emp1, emp2 = self.employees
+		mr = _make_material_request_with_items(
+			[
+				{"item_code": "_Test Item", "qty": 10, "employee": emp1},
+				{"item_code": "_Test Item 2", "qty": 5, "employee": emp2},
+			]
+		)
+		real_has_column = frappe.db.has_column
+
+		def has_column(doctype, column):
+			return column != "issued_via_stock_entry" and real_has_column(doctype, column)
+
+		with patch("upande_ta.upande_ta.overrides.stock_entry.frappe.db.has_column", side_effect=has_column):
+			results = material_request_employee_query(
+				"Employee", "", "name", 0, 20, {"material_request": mr.name, "item_codes": ["_Test Item"]}
+			)
+		self.assertEqual([r[0] for r in results], [emp1])
