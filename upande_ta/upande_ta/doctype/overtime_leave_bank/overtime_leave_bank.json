@@ -1,0 +1,163 @@
+{
+ "actions": [],
+ "autoname": "field:employee",
+ "creation": "2026-12-13 21:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "employee",
+  "employee_name",
+  "column_break_emp",
+  "company",
+  "department",
+  "section_break_balance",
+  "balance_hours",
+  "hours_to_next_day",
+  "column_break_totals",
+  "total_banked_hours",
+  "total_leave_hours",
+  "total_leave_days",
+  "section_break_entries",
+  "entries"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Employee",
+   "options": "Employee",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fetch_from": "employee.employee_name",
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Employee Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_emp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "employee.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "employee.department",
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Department",
+   "options": "Department",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_balance",
+   "fieldtype": "Section Break",
+   "label": "Balance"
+  },
+  {
+   "bold": 1,
+   "description": "Overtime hours banked and not yet in a Compensatory Leave Request. Never paid.",
+   "fieldname": "balance_hours",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Carried Forward (Hours)",
+   "read_only": 1
+  },
+  {
+   "description": "Overtime still to bank before the next Compensatory Leave Request is raised.",
+   "fieldname": "hours_to_next_day",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Hours to Next Leave Day",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_totals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_banked_hours",
+   "fieldtype": "Float",
+   "label": "Total Banked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_leave_hours",
+   "fieldtype": "Float",
+   "label": "Total Hours Turned into Leave",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_leave_days",
+   "fieldtype": "Float",
+   "label": "Leave Days Requested",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_entries",
+   "fieldtype": "Section Break",
+   "label": "Movements"
+  },
+  {
+   "fieldname": "entries",
+   "fieldtype": "Table",
+   "label": "Entries",
+   "options": "Overtime Leave Bank Entry",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-14 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande TA",
+ "name": "Overtime Leave Bank",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR Manager"
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR User"
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "employee_name,department",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "employee_name",
+ "track_changes": 1
+}
