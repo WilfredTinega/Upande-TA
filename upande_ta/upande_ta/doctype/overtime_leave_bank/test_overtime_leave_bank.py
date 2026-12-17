@@ -65,7 +65,9 @@ class TestSplitHours(unittest.TestCase):
 class TestOvertimeLeaveBankFlow(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
-		cls.employees = frappe.get_all(
+		# basic pay is another app's Employee field: a site without it has no one to bank overtime for
+		has_pay = frappe.db.has_column("Employee", "custom_basic_pay")
+		cls.employees = has_pay and frappe.get_all(
 			"Employee",
 			# employees with no bank yet, so hours or requests a site already
 			# holds (real or example data) cannot shift the figures
@@ -77,7 +79,7 @@ class TestOvertimeLeaveBankFlow(unittest.TestCase):
 			fields=["name", "company", "employee_name"],
 			order_by="name",
 			limit=2,
-		)
+		) or []
 		cls.ready = (
 			len(cls.employees) == 2
 			and frappe.db.exists("Overtime Type", OT_15)
