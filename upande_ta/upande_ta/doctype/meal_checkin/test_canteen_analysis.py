@@ -175,6 +175,8 @@ class TestDailyMealCostRecord(unittest.TestCase):
 	def test_a_units_entry_beats_the_general_one(self):
 		import frappe
 
+		if not frappe.db.table_exists("Farm"):
+			self.skipTest("no Farm doctype on this site")
 		farm = frappe.db.get_value("Farm", {"company": ("is", "set")}, ["name", "company"], as_dict=True)
 		if not farm:
 			self.skipTest("no Farm with a company")
@@ -235,6 +237,8 @@ class TestMealRegistration(unittest.TestCase):
 		)
 
 		ensure_meal_registration_field()
+		if not frappe.db.has_column("Employee", "custom_farm"):
+			self.skipTest("no Unit (custom_farm) on Employee on this site")
 		emp = frappe.db.get_value("Employee", {"status": "Active"}, ["name", "company"], as_dict=True)
 		if not emp:
 			self.skipTest("no active Employee on this site")

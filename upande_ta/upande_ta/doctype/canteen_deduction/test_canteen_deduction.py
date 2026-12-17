@@ -40,7 +40,9 @@ class TestCanteenDeduction(unittest.TestCase):
 		if not row:
 			self.skipTest("no active Employee with a Salary Structure")
 		self.employee, self.company = row[0].name, row[0].company
-		frappe.db.set_value("Employee", self.employee, {REGISTERED_FIELD: 1, "custom_farm": None})
+		frappe.db.set_value("Employee", self.employee, REGISTERED_FIELD, 1)
+		if frappe.db.has_column("Employee", "custom_farm"):
+			frappe.db.set_value("Employee", self.employee, "custom_farm", None)
 		if not frappe.db.exists("Salary Component", COMPONENT):
 			frappe.get_doc(
 				{"doctype": "Salary Component", "salary_component": COMPONENT, "type": "Deduction"}

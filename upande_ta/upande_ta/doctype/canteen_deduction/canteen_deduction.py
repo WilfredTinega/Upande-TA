@@ -25,12 +25,13 @@ def meals_eaten(company, farm, start, end) -> list:
 	the same meal is the same meal."""
 	params = {"company": company, "start": start, "end_excl": add_days(end, 1)}
 	farm_sql = ""
-	if farm:
+	unit = "IFNULL(e.custom_farm, '')" if frappe.db.has_column("Employee", "custom_farm") else "''"
+	if farm and unit != "''":
 		farm_sql = " AND e.custom_farm = %(farm)s"
 		params["farm"] = farm
 	return frappe.db.sql(
 		f"""
-		SELECT DISTINCT m.employee, e.employee_name, IFNULL(e.custom_farm, '') AS farm,
+		SELECT DISTINCT m.employee, e.employee_name, {unit} AS farm,
 			DATE(m.time) AS date, m.log_type AS meal
 		FROM `tabMeal Checkin` m JOIN `tabEmployee` e ON e.name = m.employee
 		WHERE m.docstatus < 2 AND m.time >= %(start)s AND m.time < %(end_excl)s
