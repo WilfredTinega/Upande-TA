@@ -2431,3 +2431,11 @@ body.dev-mode .topbar .ins-views{padding-bottom:0;margin-bottom:0;border-bottom:
 #aud-dr-body .aud-dr-sum .lost-sum-i small{font-size:10.5px!important;letter-spacing:.05em!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:clip!important}
 #aud-dr-body .aud-dr-sum .lost-sum-i b{font-size:18px!important;line-height:1.2!important;white-space:nowrap!important}
 @media(max-width:900px){#aud-dr-body .aud-dr-sum{grid-auto-flow:row!important;grid-template-columns:repeat(3,minmax(0,1fr))!important}}
+
+/* From and To replace the single date; a range of more than one day shows
+   the days-worked table in place of the one-day tiles */
+.r-range{display:inline-block!important}
+#r-date-lbl,#r-date{display:none!important}
+body.range-mode #r-kpi,body.range-mode #r-tile-inline,body.range-mode #r-trend-inline{display:none!important}
+body:has(#panel-devices.active) .r-range{display:none!important}
+#r-worked .tile-inline-wrap{max-height:70vh;overflow:auto}

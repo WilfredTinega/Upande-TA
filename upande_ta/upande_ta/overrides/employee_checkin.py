@@ -24,6 +24,17 @@ class UpandeEmployeeCheckin(EmployeeCheckin):
 				return frappe.get_doc("Exchange Checkin", name)
 		return super().insert(*args, **kwargs)
 
+	def after_insert(self):
+		if hasattr(super(), "after_insert"):
+			super().after_insert()
+		try:
+			frappe.db.savepoint("share_employee_punch")
+			exchange.share_employee_punch(self)
+		except Exception:
+			# the punch is kept here whatever happens to its copy
+			frappe.db.rollback(save_point="share_employee_punch")
+			frappe.log_error(title=f"Employee Exchange: share {self.name}", defer_insert=True)
+
 
 def prevent_duplicate(doc, method=None):
 	if not doc.employee or not doc.time:

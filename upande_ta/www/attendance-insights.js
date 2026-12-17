@@ -139,7 +139,7 @@
   // ── Reusable Frappe Date control ───────────────────────────────────────────
   // Renders the desk datepicker into `wrapId` and mirrors the ISO value into the
   // hidden input `hiddenId`, so existing $('<id>').value reads keep working.
-  function makeFrappeDate(wrapId, hiddenId, initial){
+  function makeFrappeDate(wrapId, hiddenId, initial, onChange){
     function build(){
       try{
         var wrap=$(wrapId), hid=$(hiddenId);
@@ -166,7 +166,7 @@
             k.style.display='none';
           }
         }catch(e){}
-        ctl.$input.on('change', function(){ var v=ctl.get_value(); if(v) hid.value=v; });
+        ctl.$input.on('change', function(){ var v=ctl.get_value(); if(v && v!==hid.value){ hid.value=v; if(onChange) onChange(v); } });
         hid._setDate=function(v){ try{ ctl.set_value(v); hid.value=v; }catch(e){} };
         wrap._ctl=ctl;
       }catch(e){ if(window.console) console.error('date control failed', wrapId, e); }
@@ -534,6 +534,154 @@
     }
     return attempt(tries);
   }
+  // ── From and To date: one day shows that day's register, more than one
+  // day shows the days worked per employee over the range ──
+  var CASUAL_TYPES='Casual,On Call Casual';
+  function rangeMode(){ var r=rangeDates(); return r.from!==r.to; }
+  function syncRangeMode(){ var on=rangeMode(); document.body.classList.toggle('range-mode', on); var c=$('r-worked'); if(c) c.style.display=on?'':'none'; return on; }
+  function curFrom(){ return rangeMode()? rangeDates().from : (_selDate||todayISO()); }
+  function curTo(){ return rangeMode()? rangeDates().to : (_selDate||todayISO()); }
+  function rangeDates(){
+    var to=(($('r-end')||{}).value)||_selDate||todayISO();
+    var from=(($('r-start')||{}).value)||to;
+    if(from>to){ var t=from; from=to; to=t; }
+    return {from:from, to:to};
+  }
+  function onRangeChange(){
+    var to=rangeDates().to;
+    _selDate=to; window._selDate=to;
+    try{ var w=$('r-date'); if(w && w._ctl && w._ctl.get_value()!==to) w._ctl.set_value(to); }catch(e){}
+    load(); scheduleAutoRefresh();
+  }
+  makeFrappeDate('r-start-ctl','r-start', _selDate, onRangeChange);
+  makeFrappeDate('r-end-ctl','r-end', _selDate, onRangeChange);
+
+  var _worked=[], _workedRange={from:'',to:''};
+  function loadWorked(from,to,farm,company,emptype){
+    var tb=$('worked-tbody'); if(!tb) return;
+    tb.innerHTML='<tr><td colspan="11" class="empty">Loading…</td></tr>';
+    var qs=new URLSearchParams({worked:'1',from_date:from,to_date:to,farm:farm,company:company,employment_type:emptype}).toString();
+    var token=(loadWorked._t=(loadWorked._t||0)+1);
+    fetchJSON('/api/method/upande_ta.upande_ta.api.attendance_insights.attendance_register?'+qs).then(function(res){
+      if(token!==loadWorked._t) return;
+      var m=(res&&res.message)||{};
+      _worked=m.rows||[]; _workedRange={from:m.from_date||from, to:m.to_date||to};
+      var tag=$('worked-range-tag'); if(tag) tag.textContent=fdShort(_workedRange.from)+' → '+fdShort(_workedRange.to);
+      drawWorked();
+    }).catch(function(e){
+      if(token!==loadWorked._t) return;
+      tb.innerHTML='<tr><td colspan="11" class="empty">'+esc(e.message||'Could not load')+'</td></tr>';
+    });
+  }
+  function workedFiltered(){
+    var q=((($('worked-search')||{}).value)||'').toLowerCase().trim();
+    if(!q) return _worked;
+    return _worked.filter(function(r){
+      return [r.employee,r.employee_name,r.farm,r.department,r.employment_type].join(' ').toLowerCase().indexOf(q)>-1;
+    });
+  }
+  function drawWorked(){
+    var tb=$('worked-tbody'); if(!tb) return;
+    var rows=workedFiltered();
+    var cnt=$('worked-count'); if(cnt) cnt.textContent=fmt(rows.length)+' EMPLOYEES · '+fmt(rows.reduce(function(a,r){return a+(r.days_clocked||0)},0))+' DAYS';
+    if(!rows.length){ tb.innerHTML='<tr><td colspan="11" class="empty">No employees</td></tr>'; return; }
+    tb.innerHTML=rows.map(function(r){
+      return '<tr><td>'+esc(r.employee_name)+'</td><td>'+esc(r.employee)+'</td><td>'+esc(r.farm||'—')+'</td><td>'+esc(r.department||'—')+'</td><td>'+esc(r.employment_type||'—')+'</td>'
+        +'<td>'+fmt(r.days_clocked)+'</td><td>'+(r.hours||0).toFixed(2)+'</td><td>'+fmt(r.single_punch)+'</td><td>'+r.days_present+'</td>'
+        +'<td>'+esc(r.first_in||'—')+'</td><td>'+esc(r.last_out||'—')+'</td></tr>';
+    }).join('');
+  }
+  (function(){
+    var s=$('worked-search'); if(s) s.addEventListener('input', drawWorked);
+    var x=$('worked-xls'); if(x) x.addEventListener('click', function(){
+      var data=workedFiltered().map(function(r){ return {'Employee':r.employee_name,'Code':r.employee,'Unit':r.farm,'Department':r.department,
+        'Employment Type':r.employment_type,'Days Clocked':r.days_clocked,'Hours':r.hours,'Single Punch':r.single_punch,
+        'Days Present':r.days_present,'First In':r.first_in,'Last Out':r.last_out}; });
+      if(!data.length){ alert('No data'); return; }
+      dlXLSX(data,'Days Worked','days_worked_'+_workedRange.from+'_'+_workedRange.to+'.xlsx');
+    });
+  })();
+
+  // ── PDF of the open view ──
+  // Built from the page's tables and tiles as text (jsPDF + AutoTable), not a
+  // screenshot of the page: rasterising a few hundred rows froze the dashboard.
+  function loadScript(src){
+    return new Promise(function(res,rej){
+      var sc=document.createElement('script'); sc.src=src;
+      sc.onload=function(){ res(); }; sc.onerror=function(){ rej(new Error('PDF library could not load')); };
+      document.head.appendChild(sc);
+    });
+  }
+  function loadPdfLib(){
+    if(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable) return Promise.resolve();
+    if(loadPdfLib._p) return loadPdfLib._p;
+    loadPdfLib._p=loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+      .then(function(){ return loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'); })
+      .catch(function(e){ loadPdfLib._p=null; throw e; });
+    return loadPdfLib._p;
+  }
+  function shown(el){ return !!(el && el.offsetParent!==null && el.getClientRects().length); }
+  function cellText(el){ return String((el && (el.innerText||el.textContent))||'').replace(/\s+/g,' ').trim(); }
+  function buildPdf(panel, title, sub){
+    var doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+    var W=doc.internal.pageSize.getWidth(), M=10, y=14;
+    doc.setFontSize(14); doc.text(title, M, y); y+=6;
+    doc.setFontSize(9); doc.setTextColor(90); doc.text(sub, M, y); doc.setTextColor(0); y+=6;
+    var kpis=[].slice.call(document.querySelectorAll('#r-kpi .kpi')).filter(shown).map(function(k){
+      var l=k.querySelector('.kpi-lbl'), v=k.querySelector('.kpi-val')||k.querySelector('.kpi-num');
+      return [cellText(l)||cellText(k.firstElementChild), cellText(v)||cellText(k.lastElementChild)];
+    }).filter(function(r){ return r[0]; });
+    if(kpis.length){
+      doc.autoTable({startY:y, head:[kpis.map(function(r){return r[0]})], body:[kpis.map(function(r){return r[1]})],
+        theme:'grid', styles:{fontSize:8,halign:'center'}, headStyles:{fillColor:[17,17,17]}, margin:{left:M,right:M}});
+      y=doc.lastAutoTable.finalY+6;
+    }
+    [].slice.call(panel.querySelectorAll('canvas')).filter(shown).forEach(function(c){
+      try{
+        var ratio=c.width/Math.max(c.height,1), h=Math.min((W-2*M)/ratio, 90), w=h*ratio;
+        if(y+h>doc.internal.pageSize.getHeight()-M){ doc.addPage(); y=14; }
+        doc.addImage(c.toDataURL('image/png'),'PNG',M,y,w,h); y+=h+6;
+      }catch(e){}
+    });
+    [].slice.call(panel.querySelectorAll('table')).filter(shown).forEach(function(t){
+      var head=[].slice.call(t.querySelectorAll('thead tr')).map(function(tr){ return [].slice.call(tr.children).map(cellText); });
+      var body=[].slice.call(t.querySelectorAll('tbody tr')).filter(function(tr){ return tr.style.display!=='none'; })
+        .map(function(tr){ return [].slice.call(tr.children).map(cellText); })
+        .filter(function(r){ return r.length>1 || (r[0] && head.length===0); });
+      if(!body.length) return;
+      var card=t.closest('.card'), h3=card && card.querySelector('h3');
+      var cap=h3?cellText(h3):'';
+      if(y>doc.internal.pageSize.getHeight()-30){ doc.addPage(); y=14; }
+      if(cap){ doc.setFontSize(11); doc.text(cap, M, y); y+=3; }
+      doc.autoTable({startY:y, head:head.length?[head[head.length-1]]:undefined, body:body, theme:'striped',
+        styles:{fontSize:7,cellPadding:1.2,overflow:'linebreak'}, headStyles:{fillColor:[17,17,17],fontSize:7},
+        margin:{left:M,right:M}});
+      y=doc.lastAutoTable.finalY+8;
+    });
+    var n=doc.internal.getNumberOfPages();
+    for(var i=1;i<=n;i++){ doc.setPage(i); doc.setFontSize(8); doc.setTextColor(120); doc.text(i+' / '+n, W-M, doc.internal.pageSize.getHeight()-5, {align:'right'}); }
+    return doc;
+  }
+  (function(){
+    var b=$('btn-pdf'); if(!b) return;
+    b.addEventListener('click', function(){
+      var panel=document.querySelector('.tab-panel.active'); if(!panel || b.disabled) return;
+      var view=((document.querySelector('.ins-tab.active')||{}).textContent||'Insights').trim();
+      var co=(($('r-company')||{}).value)||'', unit=(($('r-farm')||{}).value)||'';
+      var et=((document.querySelector('#r-emptype-btns .et-btn.active')||{}).textContent)||'';
+      var r=rangeDates(), dates=r.from===r.to? r.to : r.from+' to '+r.to;
+      var old=b.innerHTML; b.disabled=true; b.textContent='PREPARING…';
+      loadPdfLib().then(function(){
+        return new Promise(function(res){ setTimeout(res, 30); });
+      }).then(function(){
+        var doc=buildPdf(panel, 'Attendance Insights · '+view, [co,unit,et,dates].filter(Boolean).join(' · '));
+        doc.save(('attendance-insights_'+[view,co,unit,dates].filter(Boolean).join('_')).replace(/[^A-Za-z0-9_-]+/g,'-')+'.pdf');
+      }).catch(function(e){ alert((e&&e.message)||'PDF failed'); }).then(function(){
+        b.disabled=false; b.innerHTML=old;
+      });
+    });
+  })();
+
   function load(){
     try{ if(window._reloadTrend) window._reloadTrend(); }catch(e){}
     try{ if(window._reloadLost) window._reloadLost(); }catch(e){}
@@ -541,6 +689,7 @@
     try{ if(window._reloadBT) window._reloadBT(); }catch(e){}
     var farm=$('r-farm').value, company=$('r-company').value, emptype=$('r-emptype').value;
     var _rd=_selDate; var from=_rd, to=_rd;
+    if(syncRangeMode()){ var _rg=rangeDates(); from=_rg.from; to=_rg.to; loadWorked(from,to,farm,company,emptype); }
     var qs=new URLSearchParams({from_date:from,to_date:to,farm:farm,company:company,employment_type:emptype}).toString();
     var regQs=new URLSearchParams({date:to,farm:farm,company:company,employment_type:emptype}).toString();
     var leaveQs=new URLSearchParams({date:to,farm:farm,company:company,employment_type:emptype}).toString();
@@ -653,6 +802,7 @@
     rowsLoading=true;
     var farm=$('r-farm').value, company=$('r-company').value, emptype=$('r-emptype').value;
     var _rd=_selDate; var from=_rd, to=_rd;
+    if(rangeMode()){ var _rg=rangeDates(); from=_rg.from; to=_rg.to; }
     var qs=new URLSearchParams({from_date:from,to_date:to,farm:farm,company:company,employment_type:emptype}).toString();
     var tb=$('r-tbody');
     if(tb) tb.innerHTML='<tr><td colspan="9" class="empty">Loading checkin records…</td></tr>';
@@ -764,7 +914,8 @@
       // Task workers are carried as the Temporary employment type; there is no
       // "Task Worker" row in the Employment Type master, so a chip filtering on
       // it matched nobody.
-      {label:'Temporary', value:'Temporary'}
+      {label:'Temporary', value:'Temporary'},
+      {label:'Casual', value:CASUAL_TYPES}
     ];
     GROUPS.forEach(function(g){
       var b=document.createElement("button"); b.type="button"; b.className="et-btn"+(cur===g.value?" active":""); b.setAttribute("data-et",g.value); b.textContent=g.label;
@@ -1615,6 +1766,11 @@ function renderAvgHours(serverSeries){
     // carry night figures through so partial refreshes keep the KPI consistent
     registerData.night_total=reg.night_total||0;
     registerData.night_checked_in=reg.night_checked_in||0;
+    // night staff not yet on shift: without them a redraw from registerData
+    // drops them from All Employees while Total still counts them
+    registerData.night_pending=reg.night_pending||[];
+    registerData.top_late=reg.top_late||[];
+    registerData.top_early=reg.top_early||[];
 
     // Filter out already-marked employees up front
     var filteredAbsent=absent.filter(function(r){return !markedEmployeeIds.has(r.name)});
@@ -2013,10 +2169,10 @@ function renderAvgHours(serverSeries){
 
   function dlXLSX(data,sheet,filename){if(!window.XLSX){alert('SheetJS not loaded');return}var ws=XLSX.utils.json_to_sheet(data);var wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,sheet);XLSX.writeFile(wb,filename)}
 
-  $('btn-xls').addEventListener('click',function(){var data=buildExport(filteredPivoted);if(!data.length){alert('No data');return}dlXLSX(data,'Attendance','attendance_'+$('r-from').value+'_'+$('r-to').value+'.xlsx')});
+  $('btn-xls').addEventListener('click',function(){var data=buildExport(filteredPivoted);if(!data.length){alert('No data');return}dlXLSX(data,'Attendance','attendance_'+curFrom()+'_'+curTo()+'.xlsx')});
 
   $('btn-reg-csv').addEventListener('click',function(){
-    var to=$('r-to').value;
+    var to=curTo();
     var pData=registerData.present.map(function(r,i){
       return {'#':i+1,'Status':'Present','Employee ID':r.name||'','Name':r.employee_name||'','Farm':r.custom_farm||'','Designation':r.designation||'','Detail':r.source==='manual'?(r.marking_reason||r.att_status||'Manual'):(r.source==='night'?'Night':'Biometric'),'In':r.in_time?fdHM(r.in_time):'','Out':r.out_time?fdHM(r.out_time):''};
     });
@@ -2032,7 +2188,7 @@ function renderAvgHours(serverSeries){
     dlXLSX(pData.concat(lData).concat(oData).concat(aData),'Register','attendance_register_'+to+'.xlsx');
   });
   $('btn-reg-xls').addEventListener('click',function(){
-    var to=$('r-to').value;
+    var to=curTo();
     if(!window.XLSX){alert('SheetJS not loaded');return}
     var wb=XLSX.utils.book_new();
     var pData=registerData.present.map(function(r,i){
@@ -2060,7 +2216,7 @@ function renderAvgHours(serverSeries){
       return {'#':i+1,'Employee ID':r.employee||'','Name':r.employee_name||'','Farm':r.custom_farm||'','Department':r.department||'','Leave Type':r.leave_type||'','From':r.from_date||'','To':r.to_date||'','Days':r.total_leave_days!=null?r.total_leave_days:'','Half Day':r.half_day?'Yes':''};
     });
   }
-  $('btn-leave-xls').addEventListener('click',function(){var data=buildLeaveExport();if(!data.length){alert('No leave data');return}dlXLSX(data,'On Leave','on_leave_'+$('r-to').value+'.xlsx')});
+  $('btn-leave-xls').addEventListener('click',function(){var data=buildLeaveExport();if(!data.length){alert('No leave data');return}dlXLSX(data,'On Leave','on_leave_'+curTo()+'.xlsx')});
 
   function exportDrawerXLS(d,pivoted){
     var emp=d.employee||{};
@@ -2088,7 +2244,7 @@ function renderAvgHours(serverSeries){
   function scheduleAutoRefresh(){
     clearInterval(autoRefreshTimer);
     autoRefreshTimer = setInterval(function(){
-      var to=$('r-to').value, today=todayISO();
+      var to=curTo(), today=todayISO();
       if(to===today){
         refreshSnapshot();
       }

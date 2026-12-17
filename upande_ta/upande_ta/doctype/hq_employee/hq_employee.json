@@ -13,6 +13,8 @@
   "column_break_link_2",
   "fetch_from_home",
   "get_home_templates",
+  "payrolls_section",
+  "payrolls",
   "host_section",
   "host_company",
   "custom_farm",
@@ -99,6 +101,17 @@
    "fieldtype": "Button",
    "label": "Fetch Templates",
    "depends_on": "eval:doc.home_instance && doc.payroll_number"
+  },
+  {
+   "fieldname": "payrolls_section",
+   "fieldtype": "Section Break",
+   "label": "Payroll at Other Instances"
+  },
+  {
+   "fieldname": "payrolls",
+   "fieldtype": "Table",
+   "label": "Payrolls",
+   "options": "Exchange Employee Payroll"
   },
   {
    "fieldname": "host_section",
@@ -303,7 +316,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-19 13:00:00.000000",
+ "modified": "2026-12-10 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "HQ Employee",

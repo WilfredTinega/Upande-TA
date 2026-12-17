@@ -410,7 +410,8 @@ def material_request_employee_query(doctype, txt, searchfield, start, page_lengt
 	the filtered items is offered exactly once, not once per matching row.
 
 	Falls back to a plain Employee search when there's no Material Request
-	context, matching bio_employee's existing unrestricted behavior -- also
+	context, or when that Material Request has no employee on any row for
+	the items being issued, matching bio_employee's existing unrestricted behavior -- also
 	used when upande_stores' own ``employee`` Custom Field isn't present on
 	Material Request Item (this app is installed on other sites that don't
 	have upande_stores, where material_request can still be set on a Stock
@@ -434,24 +435,14 @@ def material_request_employee_query(doctype, txt, searchfield, start, page_lengt
 	txt_lower = (txt or "").lower()
 
 	if not material_request or not frappe.db.has_column("Material Request Item", "employee"):
-		# list(...): frappe.get_all(..., as_list=True) returns a tuple of tuples
-		# on this Frappe version -- normalize to the documented list[tuple] return
-		# type (also what the standard Link-field query contract expects).
-		# No status filter here: before this feature existed, bio_employee had
-		# no custom query at all -- Frappe's generic, fully unrestricted link
-		# search. This fallback must match that exactly, including Suspended/
-		# Inactive/Left employees.
-		return list(
-			frappe.get_all(
-				"Employee",
-				or_filters={"name": ["like", f"%{txt}%"], "employee_name": ["like", f"%{txt}%"]},
-				fields=["name", "employee_name"],
-				limit_start=offset,
-				limit=limit,
-				as_list=True,
-			)
-		)
+		return _all_employees(txt, offset, limit)
 
+	# issued_via_stock_entry only exists on sites whose upande_stores tracks
+	# issues per row (Kaitet); Mona's has employee/employee_name only.
+	has_issued = frappe.db.has_column("Material Request Item", "issued_via_stock_entry")
+	fields = ["employee", "employee_name", "item_code"]
+	if has_issued:
+		fields.append("issued_via_stock_entry")
 	rows = frappe.get_all(
 		"Material Request Item",
 		filters={
@@ -459,18 +450,21 @@ def material_request_employee_query(doctype, txt, searchfield, start, page_lengt
 			"parenttype": "Material Request",
 			"employee": ["is", "set"],
 		},
-		fields=["employee", "employee_name", "issued_via_stock_entry", "item_code"],
+		fields=fields,
 	)
+	rows = [row for row in rows if not item_codes or row.item_code in item_codes]
+	if not rows:
+		# The Material Request names no employee for these items -- offer every employee.
+		return _all_employees(txt, offset, limit)
+
 	results = [
 		(row.employee, row.employee_name)
 		for row in rows
-		if not row.issued_via_stock_entry
-		and (not item_codes or row.item_code in item_codes)
+		if not (has_issued and row.issued_via_stock_entry)
 		and (txt_lower in (row.employee or "").lower() or txt_lower in (row.employee_name or "").lower())
 	]
-	# The same employee can now have more than one row (once per item they
-	# need) -- de-duplicate by employee, preserving first-seen order, so a
-	# Stock Entry issuing several allocated items doesn't offer them twice.
+	# The same employee can have more than one row (once per item they
+	# need) -- de-duplicate by employee, preserving first-seen order.
 	seen = set()
 	deduped = []
 	for pair in results:
@@ -479,3 +473,19 @@ def material_request_employee_query(doctype, txt, searchfield, start, page_lengt
 		seen.add(pair[0])
 		deduped.append(pair)
 	return deduped[offset : offset + limit]
+
+
+def _all_employees(txt, offset, limit):
+	"""Unrestricted Employee search -- bio_employee's behavior before the
+	Material Request scoping existed, including Suspended/Inactive/Left."""
+	# list(...): get_all(as_list=True) returns a tuple of tuples on this Frappe version.
+	return list(
+		frappe.get_all(
+			"Employee",
+			or_filters={"name": ["like", f"%{txt}%"], "employee_name": ["like", f"%{txt}%"]},
+			fields=["name", "employee_name"],
+			limit_start=offset,
+			limit=limit,
+			as_list=True,
+		)
+	)

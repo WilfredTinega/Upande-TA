@@ -134,6 +134,98 @@ class IntegrationTestExchange(_TestCase):
 		)
 		self.assertEqual(set(destinations), {OTHER})
 
+	def add_third_instance(self):
+		setting = frappe.get_single("Exchange Setting")
+		setting.append(
+			"instances",
+			{
+				"instance_code": "TESTXX",
+				"base_url": "http://third.invalid",
+				"enabled": 1,
+				"company": "Third Ltd.",
+				"send_employees": 1,
+				"send_checkins": 1,
+			},
+		)
+		setting.save(ignore_permissions=True)
+		frappe.clear_document_cache("Exchange Setting", "Exchange Setting")
+
+	def our_employee(self):
+		employee = frappe.db.get_value(
+			"Employee",
+			{"status": "Active", "attendance_device_id": ["is", "set"]},
+			["name", "attendance_device_id"],
+			as_dict=True,
+		)
+		if not employee:
+			self.skipTest("no active Employee with a device id")
+		return employee
+
+	def test_records_go_to_every_instance_they_are_on_the_payroll_of(self):
+		self.add_third_instance()
+		employee = self.make_employee(payrolls=[{"instance": "testxx", "payroll_number": " XX-77 "}])
+		self.assertEqual(
+			[(r.instance, r.company, r.payroll_number) for r in employee.payrolls],
+			[("TESTXX", "Third Ltd.", "XX-77")],
+		)
+		checkin = exchange.record_device_punch(employee.device_pin, now_datetime(), log_type="IN")
+		destinations = frappe.get_all(
+			"Exchange Sync Log",
+			filters={"reference_name": ["in", [employee.name, checkin]]},
+			fields=["reference_doctype", "destination"],
+		)
+		self.assertEqual(
+			{(r.reference_doctype, r.destination) for r in destinations},
+			{(d, i) for d in ("Exchange Employee", "Exchange Checkin") for i in (OTHER, "TESTXX")},
+		)
+		payload = exchange.build_payload(frappe.get_doc("Exchange Checkin", checkin))
+		self.assertEqual(payload["payrolls"], [{"instance": "TESTXX", "payroll_number": "XX-77"}])
+
+	def test_a_payroll_row_for_the_home_instance_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.make_employee(payrolls=[{"instance": OTHER, "payroll_number": "X-1"}])
+
+	def test_a_punch_elsewhere_by_someone_also_on_our_payroll_is_their_employee_checkin(self):
+		employee = self.our_employee()
+		result = exchange.receive(
+			"Exchange Checkin",
+			{
+				"origin_id": f"{OTHER}:EXC-0300",
+				"employee_origin_id": f"{OTHER}:EXE-0300",
+				"source_instance": OTHER,
+				"home_instance": OTHER,
+				"payroll_number": "THEIR-1",
+				"payrolls": [{"instance": ME, "payroll_number": employee.attendance_device_id}],
+				"employee_name": "Shared",
+				"time": "2026-10-16 07:12:00",
+				"log_type": "IN",
+				"device_sn": "DEV-THEIRS",
+			},
+		)
+		self.assertEqual(
+			frappe.db.get_value("Employee Checkin", result["employee_checkin"], "employee"), employee.name
+		)
+
+	def test_a_punch_here_by_someone_on_other_payrolls_reaches_them(self):
+		employee = self.our_employee()
+		person = self.make_hq_employee(
+			pin="HQ-PIN-9", payrolls=[{"instance": ME, "payroll_number": employee.attendance_device_id}]
+		)
+		checkin = frappe.get_doc(
+			{"doctype": "Employee Checkin", "employee": employee.name, "time": "2026-10-17 06:58:00", "log_type": "IN"}
+		).insert(ignore_permissions=True)
+		shared = frappe.get_all(
+			"Exchange Checkin",
+			filters={"exchange_employee": person.name},
+			fields=["name", "employee_checkin"],
+		)
+		self.assertEqual([r.employee_checkin for r in shared], [checkin.name])
+		self.assertEqual(
+			frappe.get_all("Exchange Sync Log", filters={"reference_name": shared[0].name}, pluck="destination"),
+			[OTHER],
+		)
+		self.assertEqual(frappe.db.count("Employee Checkin", {"employee": employee.name, "time": checkin.time}), 1)
+
 	def make_hq_employee(self, pin="HQ-PIN-1", **extra):
 		doc = frappe.get_doc(
 			{
@@ -583,6 +675,37 @@ class IntegrationTestExchange(_TestCase):
 		self.assertEqual(
 			frappe.db.get_value("Exchange Employee", first["name"], "full_name"), "Renamed Visitor"
 		)
+
+	def test_a_received_person_edited_here_goes_back_to_where_they_were_made(self):
+		self.add_third_instance()
+		first = exchange.receive(
+			"HQ Employee",
+			{
+				"origin_id": "TESTXX:HQE-0005",
+				"source_instance": "TESTXX",
+				"home_instance": ME,
+				"payroll_number": "SN-172",
+				"full_name": "Made Elsewhere",
+				"status": "Active",
+				"templates": [],
+			},
+		)
+		doc = frappe.get_doc("HQ Employee", first["name"])
+		doc.status = "Inactive"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(doc.source_instance, "TESTXX")
+		self.assertEqual(
+			frappe.get_all("Exchange Sync Log", filters={"reference_name": doc.name}, pluck="destination"),
+			["TESTXX"],
+		)
+
+	def test_an_edit_of_our_own_person_made_elsewhere_is_saved_here(self):
+		employee = self.make_employee()
+		data = exchange.build_payload(employee)
+		data["program_end"] = "2027-01-31"
+		result = exchange.receive("Exchange Employee", data)
+		self.assertEqual((result["status"], result["name"]), ("updated", employee.name))
+		self.assertEqual(str(frappe.db.get_value("Exchange Employee", employee.name, "program_end")), "2027-01-31")
 
 	def test_our_own_record_coming_back_is_ignored(self):
 		result = exchange.receive("Exchange Checkin", {"origin_id": f"{ME}:EXC-1", "source_instance": ME})

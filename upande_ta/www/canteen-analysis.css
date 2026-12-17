@@ -133,7 +133,7 @@ input[type=search]:hover{border-color:var(--text-3)}
 .kpi-lbl{font-size:12px;font-weight:600;color:var(--text-2);letter-spacing:.08em;text-transform:uppercase;line-height:1.35}
 .kpi-val{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1;color:var(--tc,#0a0a0a)}
 .kpi-sub{font-size:12px;color:var(--text-3);font-weight:500;margin-top:-4px}
-.kpi--total{--tc:#0a0a0a}.kpi--expected{--tc:#38a160}.kpi--active{--tc:#64748b}.kpi--off{--tc:#7c3aed}
+.kpi--total{--tc:#0a0a0a}.kpi--expected{--tc:#38a160}.kpi--active{--tc:#64748b}.kpi--off{--tc:#7c3aed}.kpi--unreg{--tc:#64748b}
 .kpi--sick{--tc:#cb2929}.kpi--leaves{--tc:#318ad8}.kpi--meals{--tc:#0891b2}.kpi--punch{--tc:#d9a514}
 .kpi--repeat{--tc:#ea580c}.kpi--cost{--tc:#3730a3}.kpi--break{--tc:#db2777}.kpi--lunch{--tc:#38a160}.kpi--supper{--tc:#3730a3}
 

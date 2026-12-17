@@ -11,9 +11,8 @@
 // --kiosk-printing with the TM-T20III as the default printer.
 frappe.ui.form.on("Meal Checkin", {
 	after_save: function (frm) {
-		var meals = ["Breakfast", "Lunch", "Supper", "Dinner"];
 		var d = frm.doc;
-		if (!d.log_type || meals.indexOf(d.log_type) === -1) return;
+		if (!d.log_type) return;
 
 		frappe.db.get_value("Employee", d.employee, "employee_name").then(function (r) {
 			var emp =

@@ -31,6 +31,7 @@ import json
 import frappe
 import requests
 from frappe import _
+from frappe.model.document import Document
 from frappe.utils import add_to_date, cint, get_datetime, now_datetime
 
 #: Role given to the integration user; the receive endpoints admit it.
@@ -169,6 +170,53 @@ def is_enabled() -> bool:
 def is_own(doc) -> bool:
 	"""Whether ``doc`` was made on this instance (and so may be sent on)."""
 	return not doc.get("source_instance") or doc.source_instance == my_code()
+
+
+def payroll_numbers(person) -> dict:
+	"""``{instance: payroll number}`` for every instance the person is on the
+	payroll of: their home first, then the Payrolls table. ``person`` is an
+	Exchange / HQ Employee, or the data another instance sent."""
+	numbers = {}
+	home = (person.get("home_instance") or "").strip().upper()
+	if home and str(person.get("payroll_number") or "").strip():
+		numbers[home] = str(person.get("payroll_number")).strip()
+	for row in person.get("payrolls") or []:
+		code = (row.get("instance") or "").strip().upper()
+		number = str(row.get("payroll_number") or "").strip()
+		if code and number:
+			numbers.setdefault(code, number)
+	return numbers
+
+
+def checkin_payrolls(doc) -> dict:
+	""":func:`payroll_numbers` of the person behind an Exchange Checkin: the
+	punch goes to, and is attendance on, every one of those instances."""
+	if not isinstance(doc, Document):
+		# sent by another instance, with the person's payrolls
+		return payroll_numbers(doc)
+	if doc.get("exchange_employee"):
+		doctype = doc.get("person_doctype") or "Exchange Employee"
+		if frappe.db.exists(doctype, doc.exchange_employee):
+			return payroll_numbers(frappe.get_cached_doc(doctype, doc.exchange_employee))
+	return payroll_numbers(doc)
+
+
+def person_destinations(person) -> set:
+	"""Where a person record goes: every instance they are on the payroll of,
+	and the instance it was made on, so an edit made anywhere reaches it."""
+	codes = set(payroll_numbers(person))
+	if person.get("source_instance"):
+		codes.add(person.source_instance)
+	codes.discard(my_code())
+	return codes
+
+
+def payroll_rows(person) -> list:
+	return [
+		{"instance": code, "payroll_number": number}
+		for code, number in payroll_numbers(person).items()
+		if code != (person.get("home_instance") or "").strip().upper()
+	]
 
 
 def ensure_role():
@@ -655,7 +703,9 @@ def queue_sync(doc):
 	record already waiting for a destination is not queued twice. A punch
 	goes after its employee: one never sent to that instance (added to the
 	Instances tab later, say) is queued first, so the punch arrives linked."""
-	if not is_enabled() or not is_own(doc):
+	if not is_enabled() or not (is_own(doc) or doc.doctype in PERSON_DOCTYPES):
+		# a person is sent on wherever they were edited; a punch only from
+		# where it was made
 		return
 	queued = []
 	for instance in instances(enabled_only=True):
@@ -721,14 +771,16 @@ def _push_logs(log_names: list):
 
 
 def targets(instance, doc) -> list:
-	"""The doctypes ``doc`` is posted as on ``instance``. An exchange
-	employee and their punches go to the instance they come from (their home)
-	and nowhere else: no other instance has that employee."""
-	if instance.instance_code != doc.get("home_instance"):
-		return []
+	"""The doctypes ``doc`` is posted as on ``instance``. A person and their
+	punches go to every instance they are on the payroll of — their home and
+	each one in their Payrolls table — and nowhere else."""
 	if doc.doctype in PERSON_DOCTYPES:
+		if instance.instance_code not in person_destinations(doc):
+			return []
 		return [doc.doctype] if cint(instance.send_employees) else []
 	if doc.doctype != "Exchange Checkin" or not cint(instance.send_checkins):
+		return []
+	if instance.instance_code not in checkin_payrolls(doc):
 		return []
 	# the home instance makes their Employee Checkin itself when the punch
 	# arrives (receive_checkin)
@@ -798,8 +850,9 @@ def push_one(log_name: str) -> bool | None:
 		log.db_set(values)
 		return False
 	doc = frappe.get_doc(log.reference_doctype, log.reference_name)
-	if instance.instance_code != doc.get("home_instance"):
-		# queued before records went only to the employee's home instance
+	destinations = person_destinations(doc) if doc.doctype in PERSON_DOCTYPES else checkin_payrolls(doc)
+	if instance.instance_code not in destinations:
+		# the person is no longer on that instance's payroll
 		log.delete(ignore_permissions=True)
 		return None
 	if log.remote_doctype not in targets(instance, doc):
@@ -841,9 +894,17 @@ def build_payload(doc) -> dict:
 	if doc.doctype in PERSON_DOCTYPES:
 		data = {f: _plain(doc.get(f)) for f in EMPLOYEE_FIELDS}
 		data["templates"] = [{f: _plain(row.get(f)) for f in TEMPLATE_FIELDS} for row in doc.templates]
+		data["payrolls"] = payroll_rows(doc)
 		return data
 	if doc.doctype == "Exchange Checkin":
-		return {f: _plain(doc.get(f)) for f in CHECKIN_FIELDS}
+		data = {f: _plain(doc.get(f)) for f in CHECKIN_FIELDS}
+		payrolls = checkin_payrolls(doc)
+		data["payrolls"] = [
+			{"instance": code, "payroll_number": number}
+			for code, number in payrolls.items()
+			if code != doc.get("home_instance")
+		]
+		return data
 	frappe.throw(_("{0} is not sent to other instances.").format(doc.doctype))
 
 
@@ -862,11 +923,13 @@ def receive(doctype: str, data: dict) -> dict:
 	data = frappe._dict(data)
 	if not data.get("origin_id"):
 		frappe.throw(_("The record has no origin_id."))
-	if data.get("source_instance") == my_code():
-		# our own record coming back: nothing to do, and never send it on
-		return {"status": "ignored", "reason": "own record"}
 	if doctype in PERSON_DOCTYPES:
+		# an edit made on another instance, to one of ours too; saved here
+		# without being sent on again
 		return receive_employee(data, doctype)
+	if data.get("source_instance") == my_code():
+		# our own punch coming back: nothing to do, and never send it on
+		return {"status": "ignored", "reason": "own record"}
 	if doctype == "Exchange Checkin":
 		return receive_checkin(data)
 	return receive_as_employee_checkin(data)
@@ -896,6 +959,10 @@ def receive_employee(data, doctype: str = "Exchange Employee") -> dict:
 	doc.set("templates", [])
 	for row in data.get("templates") or []:
 		doc.append("templates", {f: row.get(f) for f in TEMPLATE_FIELDS})
+	if data.get("payrolls") is not None:
+		doc.set("payrolls", [])
+		for row in data.payrolls:
+			doc.append("payrolls", {"instance": row.get("instance"), "payroll_number": row.get("payroll_number")})
 
 	doc.flags.from_sync = True
 	doc.flags.ignore_links = True
@@ -976,10 +1043,11 @@ def receive_checkin(data) -> dict:
 		doc.flags.ignore_links = True
 		doc.insert(ignore_permissions=True)
 		result = {"status": "created", "name": doc.name}
-	if data.get("home_instance") == my_code():
-		# one of our own employees punching on another instance: their
-		# attendance here counts it as a real Employee Checkin
-		result.update(make_employee_checkin_quietly(data))
+	payroll_number = checkin_payrolls(data).get(my_code())
+	if payroll_number:
+		# on our payroll, punching on another instance: their attendance
+		# here counts it as a real Employee Checkin
+		result.update(make_employee_checkin_quietly(data, payroll_number))
 		link_employee_checkin(result["name"], result)
 	return result
 
@@ -996,18 +1064,18 @@ def link_employee_checkin(exchange_checkin: str, made: dict):
 		)
 
 
-def make_employee_checkin_quietly(data) -> dict:
+def make_employee_checkin_quietly(data, payroll_number=None) -> dict:
 	"""make_employee_checkin, where a failure (no Employee with that payroll
 	number, an inactive one) never loses the punch: it goes to the Error Log."""
 	try:
 		frappe.db.savepoint("exchange_employee_checkin")
-		made = make_employee_checkin(data)
+		made = make_employee_checkin(data, payroll_number)
 		return {"employee_checkin": made["name"], "employee": made["employee"]}
 	except Exception as e:
 		frappe.db.rollback(save_point="exchange_employee_checkin")
 		frappe.clear_last_message()
 		frappe.log_error(
-			title=f"Employee Exchange: Employee Checkin for {data.get('payroll_number')}",
+			title=f"Employee Exchange: Employee Checkin for {payroll_number or data.get('payroll_number')}",
 			message=frappe.get_traceback(),
 			defer_insert=True,
 		)
@@ -1022,15 +1090,15 @@ def receive_as_employee_checkin(data) -> dict:
 	return make_employee_checkin(data)
 
 
-def make_employee_checkin(data) -> dict:
-	"""The Employee Checkin of an employee of this instance for a punch made
-	on another one, once per employee, time and log type."""
+def make_employee_checkin(data, payroll_number=None) -> dict:
+	"""The Employee Checkin of an employee on this instance's payroll for a
+	punch made on another one, once per employee and time. ``payroll_number``
+	is theirs here, when it is not the home one the punch carries."""
+	number = payroll_number or data.get("payroll_number")
 	field = (settings().payroll_number_field or "attendance_device_id").strip()
-	employee = frappe.db.get_value("Employee", {field: data.get("payroll_number")}) or frappe.db.exists(
-		"Employee", data.get("payroll_number") or ""
-	)
+	employee = frappe.db.get_value("Employee", {field: number}) or frappe.db.exists("Employee", number or "")
 	if not employee:
-		frappe.throw(_("No employee here has payroll number {0}.").format(data.get("payroll_number")))
+		frappe.throw(_("No employee here has payroll number {0}.").format(number))
 	existing = same_punch("Employee Checkin", "employee", employee, data.time)
 	if existing:
 		return {"status": "exists", "name": existing, "employee": employee}
@@ -1043,6 +1111,7 @@ def make_employee_checkin(data) -> dict:
 			"device_id": data.get("device_location") or data.get("device_sn"),
 		}
 	)
+	doc.flags.from_exchange = True
 	doc.insert(ignore_permissions=True)
 	return {"status": "created", "name": doc.name, "employee": employee}
 
@@ -1103,6 +1172,55 @@ def record_device_punch(pin, time, device_sn=None, log_type=None) -> str | None:
 	)
 	doc.insert(ignore_permissions=True)
 	return doc.name
+
+
+def person_on_payroll_here(employee):
+	"""The Exchange or HQ Employee who is ``employee`` on this instance's
+	payroll — their home here, or a Payrolls row for here — and is on the
+	payroll of at least one other instance."""
+	field = (settings().payroll_number_field or "attendance_device_id").strip()
+	number = str(frappe.db.get_value("Employee", employee, field) or employee).strip()
+	code = my_code()
+	if not (number and code):
+		return None
+	for doctype in PERSON_DOCTYPES:
+		names = frappe.get_all(
+			doctype, filters={"home_instance": code, "payroll_number": number, "status": "Active"}, pluck="name"
+		) + frappe.get_all(
+			"Exchange Employee Payroll",
+			filters={"parenttype": doctype, "instance": code, "payroll_number": number},
+			pluck="parent",
+		)
+		for name in dict.fromkeys(names):
+			person = frappe.get_cached_doc(doctype, name)
+			if person.status == "Active" and set(payroll_numbers(person)) - {code}:
+				return person
+	return None
+
+
+def share_employee_punch(checkin):
+	"""An Employee Checkin of someone also on other instances' payrolls is
+	kept as their Exchange Checkin too, so it reaches those instances."""
+	if checkin.flags.from_exchange or not is_enabled() or not checkin.employee or not checkin.time:
+		return
+	person = person_on_payroll_here(checkin.employee)
+	if not person or same_punch("Exchange Checkin", "exchange_employee", person.name, checkin.time):
+		return
+	doc = frappe.get_doc(
+		{
+			"doctype": "Exchange Checkin",
+			"person_doctype": person.doctype,
+			"exchange_employee": person.name,
+			"employee": checkin.employee,
+			"employee_checkin": checkin.name,
+			"time": get_datetime(checkin.time),
+			"log_type": checkin.log_type,
+			"device_sn": checkin.get("device_id"),
+			"device_location": device_location(checkin.get("device_id")),
+			"arrived_via": "Device",
+		}
+	)
+	doc.insert(ignore_permissions=True)
 
 
 def device_location(device_sn) -> str | None:

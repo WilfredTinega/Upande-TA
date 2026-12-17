@@ -39,6 +39,11 @@ Guards, because marking absence wrongly is expensive:
     Attendance has not been created yet;
   * with "Skip When No Device Activity" on, a shift window in which *nobody*
     scanned is treated as a device or network outage and left alone.
+
+The one exception to the week-off guard: the week off is earned by the days
+worked before it. With "Mark Week Off Absent After 6 Absent Days" on, an
+employee whose six days before their week off are all submitted Absent has not
+earned it, and the week off itself is marked Absent too.
 """
 
 from datetime import datetime, timedelta
@@ -58,6 +63,7 @@ ABSENT_MARKING_FIELDS = (
 	"absent_max_lookback_days",
 	"absent_batch_size",
 	"absent_skip_when_no_device_activity",
+	"absent_week_off_needs_work",
 	"absent_shift_scope",
 	"absent_event_frequency",
 	"absent_cron_format",
@@ -128,6 +134,7 @@ def process_absentees(from_date=None, to_date=None, dry_run=0, settings=None, no
 	lookback = _capped_days(cint(settings.get("absent_lookback_days")), max_lookback)
 	batch_size = cint(settings.get("absent_batch_size"))
 	skip_idle_windows = cint(settings.get("absent_skip_when_no_device_activity"))
+	week_off_needs_work = cint(settings.get("absent_week_off_needs_work"))
 	all_shifts = (settings.get("absent_shift_scope") or "") == "All Shift Types"
 
 	to_day = getdate(to_date or nowdate())
@@ -166,6 +173,7 @@ def process_absentees(from_date=None, to_date=None, dry_run=0, settings=None, no
 				skip_idle_windows,
 				dry_run,
 				batch_size,
+				week_off_needs_work,
 			)
 			if window:
 				summary["windows"].append(window)
@@ -188,7 +196,9 @@ def _capped_days(days, cap):
 # --------------------------------------------------------------------------- #
 
 
-def _process_window(shift, day, now, grace_minutes, skip_idle_windows, dry_run, batch_size):
+def _process_window(
+	shift, day, now, grace_minutes, skip_idle_windows, dry_run, batch_size, week_off_needs_work=0
+):
 	"""Mark the absentees of a single shift on a single date, or explain why not."""
 	timings = _shift_window(shift, day)
 	if not timings:
@@ -250,6 +260,7 @@ def _process_window(shift, day, now, grace_minutes, skip_idle_windows, dry_run, 
 
 	accounted = scanned | already_marked | on_leave
 	pending = []
+	resting = []
 	rest_days = 0
 	unknown_rest_days = 0
 	other_shift = 0
@@ -262,6 +273,7 @@ def _process_window(shift, day, now, grace_minutes, skip_idle_windows, dry_run, 
 			pending.append(employee)
 		elif state == "rest":
 			rest_days += 1
+			resting.append(employee)
 		else:
 			unknown_rest_days += 1
 
@@ -275,17 +287,35 @@ def _process_window(shift, day, now, grace_minutes, skip_idle_windows, dry_run, 
 	window["marked_employees"] = []
 	window["errors"] = []
 
+	# A week off is earned by the days worked before it: six days all Absent
+	# means it was not, and it is marked Absent with them.
+	unearned = sorted(_absent_all_week(resting, day)) if week_off_needs_work and resting else []
+	window["week_off_not_earned"] = len(unearned)
+
 	if dry_run:
-		window["would_mark"] = pending
+		window["would_mark"] = pending + unearned
 		return window
 
 	marked, errors = _mark_absent(pending, day, shift, due_at, batch_size)
+	if unearned:
+		more, more_errors = _mark_absent(
+			unearned,
+			day,
+			shift,
+			due_at,
+			batch_size,
+			note=frappe._(
+				"Marked Absent by Upande TA: week off not earned, absent on all {0} days before it."
+			).format(WEEK_OFF_EARNING_DAYS),
+		)
+		marked += more
+		errors += more_errors
 	window["marked_employees"] = marked
 	window["errors"] = errors
 	return window
 
 
-def _mark_absent(employees, day, shift, due_at, batch_size):
+def _mark_absent(employees, day, shift, due_at, batch_size, note=None):
 	"""Insert and submit one Absent per employee, in committed batches.
 
 	Batch size comes from Biometric Setting; 0, or a size larger than the list,
@@ -324,14 +354,14 @@ def _mark_absent(employees, day, shift, due_at, batch_size):
 				continue
 
 			marked.append(employee)
-			_stamp_reason(name, shift, due_at)
+			_stamp_reason(name, shift, due_at, note)
 		if not frappe.in_test:
 			frappe.db.commit()  # nosemgrep - each batch must survive a later failure
 
 	return marked, errors
 
 
-def _stamp_reason(attendance, shift, due_at):
+def _stamp_reason(attendance, shift, due_at, note=None):
 	"""Record why the row exists, the way HRMS does for its own auto-Absents.
 
 	Isolated from the marking itself: an Absent that is written but not
@@ -347,9 +377,10 @@ def _stamp_reason(attendance, shift, due_at):
 				"comment_type": "Comment",
 				"reference_doctype": "Attendance",
 				"reference_name": attendance,
-				"content": frappe._(
-					"Marked Absent by Upande TA: no check-in logs for shift {0} by {1}."
-				).format(shift, str(due_at)),
+				"content": note
+				or frappe._("Marked Absent by Upande TA: no check-in logs for shift {0} by {1}.").format(
+					shift, str(due_at)
+				),
 			}
 		).insert(ignore_permissions=True)
 	except Exception:
@@ -552,6 +583,29 @@ def _employees_on_leave(employees, day):
 			pluck=True,
 		)
 	)
+
+
+WEEK_OFF_EARNING_DAYS = 6
+
+
+def _absent_all_week(employees, day):
+	"""The employees whose WEEK_OFF_EARNING_DAYS days before `day` are every one a
+	submitted Absent. A day with no attendance, a leave or a half day breaks the
+	run, so only a full week of recorded absence costs the week off."""
+	if not employees:
+		return set()
+	start = add_days(day, -WEEK_OFF_EARNING_DAYS)
+	end = add_days(day, -1)
+	rows = frappe.db.sql(
+		"""SELECT employee FROM `tabAttendance`
+		WHERE employee IN %(employees)s AND docstatus = 1
+		  AND attendance_date BETWEEN %(start)s AND %(end)s
+		GROUP BY employee
+		HAVING COUNT(DISTINCT attendance_date) = %(days)s
+		   AND SUM(status <> 'Absent') = 0""",
+		{"employees": tuple(employees), "start": start, "end": end, "days": WEEK_OFF_EARNING_DAYS},
+	)
+	return {r[0] for r in rows}
 
 
 _REST_DAY_CACHE_KEY = "upande_ta_absent_rest_days"

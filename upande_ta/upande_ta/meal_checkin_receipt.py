@@ -9,11 +9,9 @@ Printer Settings page); this only keeps a PDF copy on the record.
 
 import frappe
 
-MEALS = ("Breakfast", "Lunch", "Supper", "Dinner")
-
 
 def attach_receipt(doc, method=None):
-	if doc.log_type not in MEALS:
+	if not doc.log_type:
 		return
 	try:
 		out = frappe.attach_print(
