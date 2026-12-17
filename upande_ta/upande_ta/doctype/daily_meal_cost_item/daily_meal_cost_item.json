@@ -7,39 +7,58 @@
  "field_order": [
   "meal_type",
   "menu",
-  "cost_per_meal"
+  "cost_per_meal",
+  "subsidy",
+  "employee_cost"
  ],
  "fields": [
   {
    "columns": 2,
    "fieldname": "meal_type",
-   "fieldtype": "Select",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Meal",
-   "options": "Breakfast\nLunch\nSupper",
-   "reqd": 1
+   "options": "Meal Type",
+   "reqd": 1,
+   "default": "Lunch"
   },
   {
-   "columns": 5,
+   "columns": 2,
    "fieldname": "menu",
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Menu"
   },
   {
-   "columns": 3,
+   "columns": 2,
    "fieldname": "cost_per_meal",
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "Cost per Meal",
    "non_negative": 1,
    "reqd": 1
+  },
+  {
+   "fieldname": "subsidy",
+   "fieldtype": "Currency",
+   "label": "Subsidy",
+   "in_list_view": 1,
+   "non_negative": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "employee_cost",
+   "fieldtype": "Currency",
+   "label": "Cost to Employee",
+   "in_list_view": 1,
+   "non_negative": 1,
+   "columns": 2
   }
  ],
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-26 18:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Daily Meal Cost Item",

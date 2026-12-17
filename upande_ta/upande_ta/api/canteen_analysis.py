@@ -41,22 +41,26 @@ from upande_ta.upande_ta.api.attendance_insights import (
 	enforce_company_access,
 	get_allowed_companies,
 )
+from upande_ta.upande_ta.doctype.meal_type.meal_type import meal_types
 
-MEALS = ("Breakfast", "Lunch", "Supper")
 MAX_HISTORY = 31
 MAX_AHEAD = 14
 
 OFF_DAY = "off_day"
 SICK = "sick"
 LEAVE = "leave"
+NOT_REGISTERED = "not_registered"
 
 
 def is_sick_leave_type(leave_type):
 	return "sick" in (leave_type or "").lower()
 
 
-def classify(off_day, leave_type):
-	"""The one bucket an employee falls in for a day (None = eats)."""
+def classify(off_day, leave_type, registered=True):
+	"""The one bucket an employee falls in for a day (None = eats). Someone not
+	registered for meals never eats, whatever the day."""
+	if not registered:
+		return NOT_REGISTERED
 	if off_day:
 		return OFF_DAY
 	if leave_type:
@@ -70,7 +74,13 @@ def classify(off_day, leave_type):
 
 
 def _employees(company, farm, allowed, start, end):
-	"""Active employees in scope who are employed at some point in start..end."""
+	"""Active employees in scope who are employed at some point in start..end,
+	with `registered` 1 when ticked Registered for Meals."""
+	from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import REGISTERED_FIELD
+
+	registered = (
+		f"IFNULL(e.`{REGISTERED_FIELD}`, 0)" if frappe.db.has_column("Employee", REGISTERED_FIELD) else "1"
+	)
 	conds = ["e.status = 'Active'"]
 	params = {"start": start, "end": end}
 	cond, cparams = company_where(company, allowed, "e", "company")
@@ -86,7 +96,7 @@ def _employees(company, farm, allowed, start, end):
 		f"""
 		SELECT e.name AS employee, e.employee_name, e.company,
 			IFNULL(e.custom_farm, '') AS farm, e.designation, e.department,
-			e.date_of_joining, e.relieving_date
+			e.date_of_joining, e.relieving_date, {registered} AS registered
 		FROM `tabEmployee` e
 		WHERE {" AND ".join(conds)}
 		ORDER BY e.company, e.custom_farm, e.employee_name
@@ -245,7 +255,7 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 	on_date = getdate(on_date or nowdate())
 	history_days = max(0, min(cint(history_days), MAX_HISTORY))
 	ahead_days = max(0, min(cint(ahead_days), MAX_AHEAD))
-	meal = meal if meal in MEALS else "Lunch"
+	meal = meal if meal in meal_types() else "Lunch"
 	start = add_days(on_date, -history_days)
 	end = add_days(on_date, ahead_days)
 
@@ -274,14 +284,14 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 	days = []
 	d = start
 	while d <= end:
-		row = {"date": str(d), "active": 0, "expected": 0, OFF_DAY: 0, SICK: 0, LEAVE: 0}
+		row = {"date": str(d), "active": 0, "expected": 0, OFF_DAY: 0, SICK: 0, LEAVE: 0, NOT_REGISTERED: 0}
 		exp_by_co = {}
 		for e in employees:
 			if not employed(e, d):
 				continue
 			row["active"] += 1
 			lv = leave.get(e.employee, {}).get(d)
-			bucket = classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"])
+			bucket = classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"], e.registered)
 			if bucket:
 				row[bucket] += 1
 			else:
@@ -331,7 +341,7 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 				None if dd > getdate(nowdate()) else eaten_by_co.get(dd, {}),
 			)
 		)
-		row["menu"] = day_menu(costs, dd, company)
+		row["menu"] = day_menu(costs, dd, company, farm)
 		dd = getdate(row["date"])
 		future = dd > getdate(nowdate())
 		row["meals"] = None if future else meals.get(dd, 0)
@@ -342,18 +352,27 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 
 	# the chosen day: groups and the excluded employees
 	groups = {}
-	excluded = {OFF_DAY: [], SICK: [], LEAVE: []}
+	excluded = {OFF_DAY: [], SICK: [], LEAVE: [], NOT_REGISTERED: []}
 	for e in employees:
 		if not employed(e, on_date):
 			continue
 		g = groups.setdefault(
 			(e.company, e.farm),
-			{"company": e.company, "farm": e.farm, "active": 0, "expected": 0, OFF_DAY: 0, SICK: 0, LEAVE: 0},
+			{
+				"company": e.company,
+				"farm": e.farm,
+				"active": 0,
+				"expected": 0,
+				OFF_DAY: 0,
+				SICK: 0,
+				LEAVE: 0,
+				NOT_REGISTERED: 0,
+			},
 		)
 		g["active"] += 1
 		off_desc = off.get(e.employee, {}).get(on_date)
 		lv = leave.get(e.employee, {}).get(on_date)
-		bucket = classify(off_desc, lv and lv["leave_type"])
+		bucket = classify(off_desc, lv and lv["leave_type"], e.registered)
 		if not bucket:
 			g["expected"] += 1
 			continue
@@ -368,6 +387,8 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 		}
 		if bucket == OFF_DAY:
 			rec["detail"] = off_desc
+		elif bucket == NOT_REGISTERED:
+			rec["detail"] = "Not Registered"
 		else:
 			rec.update(
 				detail=lv["leave_type"],
@@ -376,6 +397,28 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 				to_date=str(lv["to_date"]),
 			)
 		excluded[bucket].append(rec)
+
+	# who ate the meal on the chosen day without being registered
+	unregistered = excluded[NOT_REGISTERED]
+	if unregistered and on_date <= getdate(nowdate()):
+		ate = set(
+			frappe.db.sql_list(
+				"""
+				SELECT DISTINCT employee FROM `tabMeal Checkin`
+				WHERE docstatus < 2 AND log_type = %(meal)s AND time >= %(d)s AND time < %(d1)s
+					AND employee IN %(emps)s
+				""",
+				{
+					"meal": meal,
+					"d": on_date,
+					"d1": add_days(on_date, 1),
+					"emps": tuple(r["employee"] for r in unregistered),
+				},
+			)
+		)
+		for r in unregistered:
+			r["ate"] = "Yes" if r["employee"] in ate else ""
+		unregistered.sort(key=lambda r: (not r["ate"], r["employee_name"] or ""))
 
 	# actual meals on the chosen day, per group
 	if on_date <= getdate(nowdate()):
@@ -395,6 +438,8 @@ def build_forecast(on_date, company="", farm="", meal="Lunch", history_days=14, 
 			g.setdefault("meals", 0)
 
 	summary = next((r for r in days if r["date"] == str(on_date)), None)
+	if summary is not None:
+		summary["not_registered_ate"] = sum(1 for r in unregistered if r.get("ate"))
 	return {
 		"period": _period_forecast(
 			employees, windows, off, leave, employed, scope_sql, scope_params, meal, costs
@@ -519,7 +564,7 @@ def _period_forecast(employees, windows, off, leave, employed, scope_sql, scope_
 			counts = meal_counts.setdefault(emp, {})
 			counts[mtype or ""] = counts.get(mtype or "", 0) + 1
 			ec = emp_cost.setdefault(emp, {"cost": 0.0, "unpriced": 0})
-			rate = rate_for(costs, d, by_id[emp].company, mtype)
+			rate = rate_for(costs, d, by_id[emp].company, mtype, by_id[emp].farm)
 			if rate:
 				ec["cost"] += rate["cost"]
 			else:
@@ -556,7 +601,7 @@ def _period_forecast(employees, windows, off, leave, employed, scope_sql, scope_
 			if not future and e.employee in eaters:
 				row["eaten"] += 1
 			lv = leave.get(e.employee, {}).get(d)
-			if classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"]):
+			if classify(off.get(e.employee, {}).get(d), lv and lv["leave_type"], e.registered):
 				continue
 			expected += 1
 			exp_by_co[e.company] = exp_by_co.get(e.company, 0) + 1
@@ -696,7 +741,7 @@ def canteen_filters():
 	return {
 		"companies": [{"company": c, "farms": f} for c, f in companies.items()],
 		"today": nowdate(),
-		"meals": list(MEALS),
+		"meals": list(meal_types()),
 	}
 
 
@@ -709,43 +754,93 @@ def canteen_filters():
 # or costed twice. The period is the payroll window from Biometric Setting ->
 # Payroll Dates that contains the chosen day, per company, so companies with
 # different cycles (e.g. 20th-19th and 21st-20th) each total over their own window.
-# A meal's cost is the Daily Meal Cost for its exact date: the company's record
-# first, else the blank-company one. No record for that meal that day leaves the
-# meal unpriced (shown as such, never guessed from another day).
+# A meal's price comes from the Daily Meal Cost served on that weekday: the
+# employee's unit's entry first, then their company's, else the one for every
+# company. Entries made when Daily Meal Cost still had a date price that date.
+# Nothing found leaves the meal unpriced (shown as such, never guessed).
 
 
 def daily_costs(start, end):
-	"""{(date, company or "", meal type): {"cost", "menu"}} from Daily Meal Cost
-	for start..end, in one query."""
-	if not frappe.db.table_exists("Daily Meal Cost Item"):
-		return {}
+	"""{(date, company or "", meal type[, unit]): {"cost", "menu", "subsidy",
+	"employee_cost"}} for start..end: every enabled Daily Meal Cost laid over
+	the weekdays it is served, on top of any entry still holding a date."""
+	from upande_ta.upande_ta.doctype.daily_meal_cost.daily_meal_cost import WEEKDAYS, served_days
+
 	out = {}
-	for d, co, meal, cost, menu in frappe.db.sql(
-		"""
-		SELECT p.date, IFNULL(p.company, ''), i.meal_type, i.cost_per_meal, i.menu
+	if not frappe.db.table_exists("Daily Meal Cost Item"):
+		return out
+	has = {
+		c: frappe.db.has_column("Daily Meal Cost", c) for c in ("date", "custom_farm", "monday", "disabled")
+	}
+	has["subsidy"] = frappe.db.has_column("Daily Meal Cost Item", "subsidy")
+	price = (
+		"i.subsidy AS subsidy, i.employee_cost AS employee_cost"
+		if has["subsidy"]
+		else "0 AS subsidy, 0 AS employee_cost"
+	)
+	unit = "IFNULL(p.custom_farm, '')" if has["custom_farm"] else "''"
+
+	def put(key, cost, menu, subsidy, employee_cost):
+		out[key] = {
+			"cost": flt(cost),
+			"menu": menu or "",
+			"subsidy": flt(subsidy),
+			"employee_cost": flt(employee_cost),
+		}
+
+	if has["date"]:
+		for d, co, farm, meal, cost, menu, subsidy, employee_cost in frappe.db.sql(
+			f"""
+			SELECT p.date, IFNULL(p.company, ''), {unit}, i.meal_type, i.cost_per_meal, i.menu, {price}
+			FROM `tabDaily Meal Cost` p
+			JOIN `tabDaily Meal Cost Item` i ON i.parent = p.name AND i.parenttype = 'Daily Meal Cost'
+			WHERE p.date BETWEEN %(start)s AND %(end)s
+			""",
+			{"start": start, "end": end},
+		):
+			put((getdate(d), co, meal) + ((farm,) if farm else ()), cost, menu, subsidy, employee_cost)
+	if not has["monday"]:
+		return out
+
+	days = ", ".join(f"p.{w}" for w in WEEKDAYS)
+	by_weekday = {}
+	for r in frappe.db.sql(
+		f"""
+		SELECT IFNULL(p.company, '') AS company, {unit} AS farm, {days},
+			i.meal_type, i.cost_per_meal, i.menu, {price}
 		FROM `tabDaily Meal Cost` p
 		JOIN `tabDaily Meal Cost Item` i ON i.parent = p.name AND i.parenttype = 'Daily Meal Cost'
-		WHERE p.date BETWEEN %(start)s AND %(end)s
+		WHERE {"p.disabled = 0" if has["disabled"] else "1 = 1"}
 		""",
-		{"start": start, "end": end},
+		as_dict=True,
 	):
-		out[(getdate(d), co, meal)] = {"cost": flt(cost), "menu": menu or ""}
+		for i in served_days(r):
+			by_weekday.setdefault(i, []).append(r)
+	d, end = getdate(start), getdate(end)
+	while d <= end:
+		for r in by_weekday.get(d.weekday(), ()):
+			key = (d, r.company, r.meal_type) + ((r.farm,) if r.farm else ())
+			put(key, r.cost_per_meal, r.menu, r.subsidy, r.employee_cost)
+		d = getdate(add_days(d, 1))
 	return out
 
 
-def rate_for(costs, day, company, meal):
-	"""The cost row for `meal` on exactly `day`: the company's own record, else
-	the blank-company record. None means the meal is unpriced -- a day's price
-	never carries over to another day, every day is a different dish."""
+def rate_for(costs, day, company, meal, farm=""):
+	"""The price of `meal` on `day`: the unit's entry, else the company's, else
+	the one for every company. None means the meal is unpriced."""
 	day = getdate(day)
-	return costs.get((day, company or "", meal)) or costs.get((day, "", meal))
+	return (
+		(costs.get((day, company or "", meal, farm)) or costs.get((day, "", meal, farm)) if farm else None)
+		or costs.get((day, company or "", meal))
+		or costs.get((day, "", meal))
+	)
 
 
-def day_menu(costs, day, company):
+def day_menu(costs, day, company, farm=""):
 	"""{meal type: menu} served on `day`."""
 	out = {}
-	for m in MEALS:
-		rate = rate_for(costs, day, company, m)
+	for m in meal_types():
+		rate = rate_for(costs, day, company, m, farm)
 		if rate:
 			out[m] = rate["menu"]
 	return out
@@ -790,7 +885,7 @@ def build_meals(on_date, company="", farm=""):
 	costs = daily_costs(min(w[0] for w in wins.values()), max(w[1] for w in wins.values())) if wins else {}
 
 	punches = []
-	day_meals = {m: {"meal": m, "eaten": 0, "punches": 0, "repeats": 0} for m in MEALS}
+	day_meals = {m: {"meal": m, "eaten": 0, "punches": 0, "repeats": 0} for m in meal_types()}
 	day_seen = {}
 	day_employees = set()
 
@@ -842,7 +937,7 @@ def build_meals(on_date, company="", farm=""):
 				pm["meals"] += 1
 				day["meals"] += 1
 				day["by_meal"][r.meal or ""] = day["by_meal"].get(r.meal or "", 0) + 1
-				rate = rate_for(costs, d, co, r.meal)
+				rate = rate_for(costs, d, co, r.meal, r.farm)
 				if rate:
 					day["cost"] += rate["cost"]
 					pm["cost"] += rate["cost"]
@@ -876,7 +971,9 @@ def build_meals(on_date, company="", farm=""):
 				)
 
 		tot["employees"] += len(employees)
-		for meal, pm in sorted(per_meal.items(), key=lambda kv: MEALS.index(kv[0]) if kv[0] in MEALS else 9):
+		for meal, pm in sorted(
+			per_meal.items(), key=lambda kv: meal_types().index(kv[0]) if kv[0] in meal_types() else 9
+		):
 			priced = pm["meals"] - pm["unpriced"]
 			tot["meals"] += pm["meals"]
 			tot["unpriced_meals"] += pm["unpriced"]
@@ -914,13 +1011,13 @@ def build_meals(on_date, company="", farm=""):
 			}
 			row["employees"] = len(row["employees"])
 			row["future"] = d > getdate(nowdate())
-			row["menu"] = day_menu(costs, d, company)
+			row["menu"] = day_menu(costs, d, company, farm)
 			if row["unpriced"]:
 				tot["unpriced_days"] += 1
 			days.append(row)
 			d = add_days(d, 1)
 
-	day_rows = [day_meals[m] for m in day_meals if day_meals[m]["punches"] or m in MEALS]
+	day_rows = [day_meals[m] for m in day_meals if day_meals[m]["punches"] or m in meal_types()]
 	return {
 		"date": str(on_date),
 		"currency": frappe.db.get_default("currency") or "",
@@ -1000,7 +1097,7 @@ def punches_by_employee(punches):
 	return rows
 
 
-def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None):
+def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None, registered=True):
 	"""Day-by-day lunch record for one employee.
 
 	`off` is {date: description} of off days, `leave` {date: {leave_type, name}}
@@ -1019,9 +1116,11 @@ def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None
 			status, detail = "not_employed", None
 		else:
 			lv = leave.get(d)
-			bucket = classify(off.get(d), lv and lv["leave_type"])
+			bucket = classify(off.get(d), lv and lv["leave_type"], registered)
 			if bucket == OFF_DAY:
 				status, detail = OFF_DAY, off.get(d)
+			elif bucket == NOT_REGISTERED:
+				status, detail = NOT_REGISTERED, None
 			elif bucket:
 				status, detail = bucket, lv["leave_type"]
 			else:
@@ -1053,9 +1152,16 @@ def employee_days(start, end, today, off, leave, ate, joined=None, relieved=None
 			"off_day": sum(1 for x in past if x["status"] == OFF_DAY),
 			"sick": sum(1 for x in past if x["status"] == SICK),
 			"leave": sum(1 for x in past if x["status"] == LEAVE),
+			"not_registered": sum(1 for x in past if x["status"] == NOT_REGISTERED),
 			"upcoming": sum(1 for x in days if x["outcome"] == "upcoming"),
 		},
 	}
+
+
+def _is_registered(employee):
+	from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import is_registered
+
+	return is_registered(employee)
 
 
 def build_employee(employee, on_date, meal="Lunch"):
@@ -1085,7 +1191,7 @@ def build_employee(employee, on_date, meal="Lunch"):
 			frappe._("You are not permitted to view attendance data for {0}").format(emp.company),
 			frappe.PermissionError,
 		)
-	meal = meal if meal in MEALS else "Lunch"
+	meal = meal if meal in meal_types() else "Lunch"
 	on_date = getdate(on_date or nowdate())
 	start, end = payroll_window_for(emp.company, on_date)
 
@@ -1116,7 +1222,7 @@ def build_employee(employee, on_date, meal="Lunch"):
 		if (d, r.meal) not in seen:
 			seen.add((d, r.meal))
 			pm["meals"] += 1
-			rate = rate_for(costs, d, emp.company, r.meal)
+			rate = rate_for(costs, d, emp.company, r.meal, emp.farm)
 			if rate:
 				pm["cost"] += rate["cost"]
 			else:
@@ -1124,7 +1230,17 @@ def build_employee(employee, on_date, meal="Lunch"):
 		if r.meal == meal:
 			ate.add(d)
 
-	record = employee_days(start, end, nowdate(), off, leave, ate, emp.date_of_joining, emp.relieving_date)
+	record = employee_days(
+		start,
+		end,
+		nowdate(),
+		off,
+		leave,
+		ate,
+		emp.date_of_joining,
+		emp.relieving_date,
+		registered=_is_registered(emp.employee),
+	)
 	attendance = {
 		str(getdate(d)): st
 		for d, st in frappe.db.sql(
@@ -1150,11 +1266,11 @@ def build_employee(employee, on_date, meal="Lunch"):
 		day["punches"] = punches_by_day.get(day["date"], [])
 		day["attendance"] = attendance.get(day["date"])
 		day["biometric"] = bio.get(day["date"]) or {"count": 0, "first": None, "last": None}
-		day["menu"] = day_menu(costs, day["date"], emp.company)
+		day["menu"] = day_menu(costs, day["date"], emp.company, emp.farm)
 
 	by_meal = []
 	cost_total = 0.0
-	for m in [x for x in MEALS if x in per_meal] + [x for x in per_meal if x not in MEALS]:
+	for m in [x for x in meal_types() if x in per_meal] + [x for x in per_meal if x not in meal_types()]:
 		pm = per_meal[m]
 		priced = pm["meals"] - pm["unpriced"]
 		cost_total += pm["cost"]
