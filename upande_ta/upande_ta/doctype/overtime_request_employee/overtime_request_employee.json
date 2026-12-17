@@ -11,6 +11,7 @@
   "designation",
   "custom_farm",
   "requested_hours",
+  "compensate_via_leave",
   "already_requested_dates"
  ],
  "fields": [
@@ -24,7 +25,7 @@
    "reqd": 1
   },
   {
-   "columns": 3,
+   "columns": 2,
    "fetch_from": "employee.employee_name",
    "fieldname": "employee_name",
    "fieldtype": "Data",
@@ -67,6 +68,15 @@
    "reqd": 1
   },
   {
+   "columns": 1,
+   "default": "0",
+   "description": "Compensate this employee's overtime with leave instead of pay.",
+   "fieldname": "compensate_via_leave",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Leave"
+  },
+  {
    "columns": 2,
    "fieldname": "already_requested_dates",
    "fieldtype": "Small Text",
@@ -78,7 +88,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-14 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Overtime Request Employee",

@@ -71,7 +71,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Attendance",
-   "link_count": 9,
+   "link_count": 11,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -121,6 +121,26 @@
    "label": "Bulk Overtime",
    "link_count": 0,
    "link_to": "Bulk Overtime",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Overtime Leave Bank",
+   "link_count": 0,
+   "link_to": "Overtime Leave Bank",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Compensatory Leave Request",
+   "link_count": 0,
+   "link_to": "Compensatory Leave Request",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"

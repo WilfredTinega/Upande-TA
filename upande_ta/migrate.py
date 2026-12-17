@@ -36,6 +36,7 @@ def _steps():
 		resync_scheduled_jobs,
 	)
 	from upande_ta.upande_ta.doctype.bulk_overtime.bulk_overtime import ensure_overtime_setup
+	from upande_ta.upande_ta.overtime_leave_setup import ensure_overtime_leave_bank_setup
 	from upande_ta.upande_ta.doctype.meal_checkin.meal_checkin import ensure_meal_registration_field
 	from upande_ta.upande_ta.doctype.meal_type.meal_type import ensure_meal_types
 	from upande_ta.upande_ta.overrides.leave_type import ensure_abbreviation_field
@@ -68,6 +69,8 @@ def _steps():
 		("ensure_meal_types", ensure_meal_types),
 		("ensure_overtime_setup", ensure_overtime_setup),
 		("ensure_gate_pass_checkin_field", ensure_gate_pass_checkin_field),
+		# bank settings, Compensatory Leave Request fields + workflow, role access
+		("ensure_overtime_leave_bank_setup", ensure_overtime_leave_bank_setup),
 		# 4. This app's own orphan sweep. It keeps anything shipped as a file
 		#    under the module folder, which now includes the workspace.
 		("remove_orphans", remove_orphans),
@@ -414,6 +417,8 @@ _SIDEBAR_LAYOUT = (
 	# the slips, and the type master is the thing you touch least.
 	{"type": "Link", "link_type": "DocType", "link_to": "Overtime Request", "label": "Overtime Request", "icon": "clock"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Bulk Overtime", "label": "Bulk Overtime", "icon": "clipboard-list"},
+	{"type": "Link", "link_type": "DocType", "link_to": "Overtime Leave Bank", "label": "Overtime Leave Bank", "icon": "piggy-bank"},
+	{"type": "Link", "link_type": "DocType", "link_to": "Compensatory Leave Request", "label": "Compensatory Leave Request", "icon": "calendar-check-2"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Overtime Slip", "label": "Overtime Slip", "icon": "file-clock"},
 	{"type": "Link", "link_type": "DocType", "link_to": "Overtime Type", "label": "Overtime Type", "icon": "layers"},
 
@@ -545,6 +550,9 @@ def compose_shift_attendance_sidebar():
 	for item in current:
 		key = _sidebar_item_key(item)
 		if item.get("type") != "Link" or key in planned or key in _SIDEBAR_DROP:
+			continue
+		# a link to a doctype or report since removed would fail the save
+		if not _link_target_exists(item):
 			continue
 		row = {f: item.get(f) for f in _SIDEBAR_ITEM_FIELDS if item.get(f)}
 		row["child"] = 0
@@ -732,7 +740,15 @@ _WORKSPACE_CARD_LINKS = (
 			("DocType", "Holiday List Assignment"),
 		),
 	),
-	("Overtime", (("DocType", "Overtime Request"), ("DocType", "Bulk Overtime"))),
+	(
+		"Overtime",
+		(
+			("DocType", "Overtime Request"),
+			("DocType", "Bulk Overtime"),
+			("DocType", "Overtime Leave Bank"),
+			("DocType", "Compensatory Leave Request"),
+		),
+	),
 	(
 		"Biometrics",
 		(
@@ -854,6 +870,7 @@ def _shift_attendance_card_links(workspace):
 		{f: link.get(f) for f in _WORKSPACE_LINK_FIELDS if link.get(f)}
 		for link in workspace.links
 		if (link.link_type, link.link_to) not in _DROP_WORKSPACE_LINKS
+		and (link.get("type") != "Link" or _link_target_exists(link))
 	]
 	present = {(row.get("link_type"), row.get("link_to")) for row in rows if row.get("type") == "Link"}
 	new_cards = []
