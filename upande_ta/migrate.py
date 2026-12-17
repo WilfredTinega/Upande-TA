@@ -68,6 +68,7 @@ def _steps():
 		("ensure_meal_registration_field", ensure_meal_registration_field),
 		("ensure_meal_types", ensure_meal_types),
 		("ensure_overtime_setup", ensure_overtime_setup),
+		("ensure_gate_pass_checkin_field", ensure_gate_pass_checkin_field),
 		# bank settings, Compensatory Leave Request fields + workflow, role access
 		("ensure_overtime_leave_bank_setup", ensure_overtime_leave_bank_setup),
 		# 4. This app's own orphan sweep. It keeps anything shipped as a file
