@@ -1392,6 +1392,19 @@ frappe.provide("frappe.views");
 				],
 			),
 		);
+		// the days on one row, each as wide as its name: MultiCheck's equal
+		// grid columns are narrower than "Wednesday" and break it in two
+		const days = dialog.get_field("week_off_days");
+		if (days && days.$checkbox_area) {
+			days.$checkbox_area.css({
+				display: "flex",
+				flexWrap: "wrap",
+				justifyContent: "space-between",
+				columnGap: "16px",
+				rowGap: "4px",
+			});
+			days.$checkbox_area.find(".checkbox, label").css({ whiteSpace: "nowrap", margin: 0 });
+		}
 		dialog.show();
 	}
 
