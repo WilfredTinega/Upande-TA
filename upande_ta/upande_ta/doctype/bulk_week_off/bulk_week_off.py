@@ -373,9 +373,16 @@ class BulkWeekOff(Document):
         """Put every row on its week off through Holiday List Assignments. No
         Employee Transfer is made and the Employee's Holiday List is left as
         it is: HRMS reads the assignments."""
+        from upande_ta.upande_ta.week_off_change import _clear_absent_on_week_off
+
         failed = []
         skipped = []
         done = {"Created": [], "Changed": [], "Cancelled": [], "Return": []}
+        absent_removed = {}
+        absent_kept = {}
+        # Absent marked before a day became a week off is cleared, as the
+        # sheet's Week Off popup does: to the End Date, or the list's own end
+        clear_to = self.to_date or frappe.db.get_value("Holiday List", self.holiday_list, "to_date")
 
         for row in self.employees:
             current = frappe.db.get_value("Employee", row.employee, "holiday_list") or ""
@@ -391,8 +398,17 @@ class BulkWeekOff(Document):
                     "cancelled_assignments": ", ".join(week_off.cancelled) or None,
                     "return_assignment": week_off.returned,
                 }, update_modified=False)
+                cleared = _clear_absent_on_week_off(
+                    row.employee, row.assigned_off_day, self.from_date, self.to_date or clear_to
+                )
+                who = row.employee_name or row.employee
+                if cleared["absent_removed"]:
+                    absent_removed[who] = cleared["absent_removed"]
+                if cleared["absent_on_week_off"]:
+                    absent_kept[who] = cleared["absent_on_week_off"]
                 if week_off.action == "Kept" and not week_off.cancelled and not week_off.returned:
-                    skipped.append(row.employee_name or row.employee)
+                    if not cleared["absent_removed"]:
+                        skipped.append(who)
                     continue
                 if week_off.action in done:
                     done[week_off.action].append(week_off.assignment)
@@ -416,6 +432,24 @@ class BulkWeekOff(Document):
         lines = [f"{labels[k]}: {', '.join(v)}" for k, v in done.items() if v]
         if lines:
             frappe.msgprint("<br>".join(lines), title=_("Holiday List Assignments"), indicator="green")
+        def dates_by_employee(found):
+            return "<br>".join(
+                "{0}: {1}".format(who, ", ".join(frappe.format(d, "Date") for d in dates))
+                for who, dates in found.items()
+            )
+
+        if absent_removed:
+            frappe.msgprint(
+                dates_by_employee(absent_removed),
+                title=_("Absent removed on the new week off"),
+                indicator="green",
+            )
+        if absent_kept:
+            frappe.msgprint(
+                dates_by_employee(absent_kept),
+                title=_("Still marked Absent on the new week off"),
+                indicator="orange",
+            )
         if skipped:
             frappe.msgprint(
                 _("No change for {0} employee(s) already on this week off: {1}").format(

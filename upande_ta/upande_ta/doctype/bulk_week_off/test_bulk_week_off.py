@@ -248,3 +248,31 @@ class IntegrationTestBulkWeekOffChanges(IntegrationTestCase):
 		self.assertEqual(result["rows"][0]["change"], "Created")
 		self.assertTrue(result["rows"][0]["returned"])
 		self.assertEqual(self._on(f"{WO_YEAR}-03-10"), self.lists["Tuesday"])
+
+	def test_absent_on_the_new_week_off_is_cleared(self):
+		"""An Absent marked when the day was a working day goes once it is a
+		week off; a Present on the new week off stays."""
+
+		def mark(date, status):
+			attendance = frappe.get_doc(
+				{
+					"doctype": "Attendance",
+					"employee": self.employee,
+					"company": self.company,
+					"attendance_date": date,
+					"status": status,
+				}
+			)
+			# the test year is in the future, which Attendance's own checks refuse
+			attendance.db_insert()
+			return attendance.name
+
+		absent = mark(f"{WO_YEAR}-03-04", "Absent")  # a Tuesday
+		present = mark(f"{WO_YEAR}-03-11", "Present")  # a Tuesday
+		working = mark(f"{WO_YEAR}-03-05", "Absent")  # a Wednesday
+
+		self._submit("Tuesday", f"{WO_YEAR}-03-03")
+
+		self.assertFalse(frappe.db.exists("Attendance", absent))
+		self.assertTrue(frappe.db.exists("Attendance", present))
+		self.assertTrue(frappe.db.exists("Attendance", working))
