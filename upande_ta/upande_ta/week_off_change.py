@@ -33,7 +33,7 @@ WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 
 
 @frappe.whitelist(methods=["POST"])
-def change_week_off(employee: str, from_date: str, to_date: str, weekdays=None) -> dict:
+def change_week_off(employee: str, from_date: str, to_date: str | None = None, weekdays=None) -> dict:
 	"""``weekdays`` — the clicked day's by default — become the only week off
 	in every week from ``from_date`` to ``to_date``. Some staff take two.
 
@@ -42,8 +42,7 @@ def change_week_off(employee: str, from_date: str, to_date: str, weekdays=None) 
 	both the old day and the new one."""
 	clicked = getdate(from_date)
 	chosen = _weekdays(weekdays) or [clicked.strftime("%A")]
-	from_date, to_date = whole_weeks(clicked, getdate(to_date))
-	start, end, days = _window(employee, from_date, to_date)
+	start, end, days = _window(employee, *_span(clicked, to_date))
 
 	numbers = {WEEKDAYS.index(day) for day in chosen}
 	weekday = " & ".join(chosen)
@@ -58,9 +57,19 @@ def change_week_off(employee: str, from_date: str, to_date: str, weekdays=None) 
 		)
 
 	window_list, end = existing_list(start, end, numbers, days)
-	result = _assign(employee, window_list, start, end, weekday)
+	result = _assign(employee, window_list, start, end, weekday, open_ended=not to_date)
 	result.update(_clear_absent_on_week_off(employee, window_list, start, end))
 	return result
+
+
+def _span(clicked, to_date) -> tuple:
+	"""The dates to work on. With an end date, whole weeks from ``clicked`` to
+	it. Without one the change is open-ended: from the Monday of ``clicked``'s
+	week to the end of that year, which is as far as a year's holiday list
+	runs, for reading the days and finding the list to assign."""
+	if to_date:
+		return whole_weeks(clicked, getdate(to_date))
+	return add_days(clicked, -clicked.weekday()), clicked.replace(month=12, day=31)
 
 
 def whole_weeks(start, end) -> tuple:
@@ -71,13 +80,13 @@ def whole_weeks(start, end) -> tuple:
 
 
 @frappe.whitelist(methods=["POST"])
-def add_week_off(employee: str, from_date: str, to_date: str, weekdays=None) -> dict:
+def add_week_off(employee: str, from_date: str, to_date: str | None = None, weekdays=None) -> dict:
 	"""``weekdays`` — the clicked day's by default — become week offs as well
 	in every week from ``from_date`` to ``to_date``; the week offs already
 	there stay. Widened to whole weeks, as a change is."""
 	clicked = getdate(from_date)
 	chosen = _weekdays(weekdays) or [clicked.strftime("%A")]
-	start, end, days = _window(employee, *whole_weeks(clicked, getdate(to_date)))
+	start, end, days = _window(employee, *_span(clicked, to_date))
 
 	current = _week_offs_on(days, clicked)
 	added = {WEEKDAYS.index(day) for day in chosen} - current
@@ -89,19 +98,19 @@ def add_week_off(employee: str, from_date: str, to_date: str, weekdays=None) -> 
 		)
 
 	window_list, end = existing_list(start, end, current | added, days)
-	result = _assign(employee, window_list, start, end, _names(added))
+	result = _assign(employee, window_list, start, end, _names(added), open_ended=not to_date)
 	result.update(_clear_absent_on_week_off(employee, window_list, start, end))
 	return result
 
 
 @frappe.whitelist(methods=["POST"])
-def remove_week_off(employee: str, from_date: str, to_date: str, weekdays=None) -> dict:
+def remove_week_off(employee: str, from_date: str, to_date: str | None = None, weekdays=None) -> dict:
 	"""``weekdays`` — the clicked day's by default — are no longer week offs
 	in any week from ``from_date`` to ``to_date``; any other week off stays.
 	Widened to whole weeks, as a change is."""
 	clicked = getdate(from_date)
 	chosen = _weekdays(weekdays) or [clicked.strftime("%A")]
-	start, end, days = _window(employee, *whole_weeks(clicked, getdate(to_date)))
+	start, end, days = _window(employee, *_span(clicked, to_date))
 
 	current = _week_offs_on(days, clicked)
 	removed = {WEEKDAYS.index(day) for day in chosen} & current
@@ -113,7 +122,7 @@ def remove_week_off(employee: str, from_date: str, to_date: str, weekdays=None) 
 		)
 
 	window_list, end = existing_list(start, end, current - removed, days)
-	return _assign(employee, window_list, start, end, _names(removed))
+	return _assign(employee, window_list, start, end, _names(removed), open_ended=not to_date)
 
 
 def _week_offs_on(days: dict, date) -> set:
@@ -241,8 +250,29 @@ def days_in_force(employee, start, end) -> dict:
 	return days
 
 
-def _assign(employee, window_list, start, end, weekday) -> dict:
+def _assign(employee, window_list, start, end, weekday, open_ended=False) -> dict:
 	from hrms.utils.holiday_list import get_assigned_holiday_list
+
+	if open_ended:
+		# Bulk Week Off's rule: an assignment starting that day is replaced
+		# and every later one cancelled, so nothing takes over afterwards
+		from upande_ta.upande_ta.doctype.bulk_week_off.bulk_week_off import put_on_week_off
+
+		current = frappe.db.get_value("Employee", employee, "holiday_list")
+		week_off = put_on_week_off(employee, current, window_list, start)
+		return {
+			"holiday_list": window_list,
+			"from_date": str(start),
+			"to_date": None,
+			"weekday": weekday,
+			"restored_to": None,
+			"created": [
+				get_link_to_form("Holiday List Assignment", week_off.assignment)
+			]
+			if week_off.action != "Kept"
+			else [],
+			"replaced": week_off.cancelled,
+		}
 
 	# read before the window is cleared, so an earlier change's own return
 	# still counts

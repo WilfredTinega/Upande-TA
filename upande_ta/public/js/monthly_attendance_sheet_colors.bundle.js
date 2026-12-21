@@ -537,15 +537,6 @@ frappe.provide("frappe.views");
 		"Friday",
 		"Saturday",
 	];
-	const WEEK_ORDER = [
-		"Monday",
-		"Tuesday",
-		"Wednesday",
-		"Thursday",
-		"Friday",
-		"Saturday",
-		"Sunday",
-	];
 
 	/** Clicking an employee's day cell changes their week off from that day:
 	 * the weekday clicked becomes their only week off until the End Date. On a
@@ -1192,16 +1183,26 @@ frappe.provide("frappe.views");
 		dialog.show();
 	}
 
+	/** The weekdays in order from System Settings' First Day of the Week. */
+	function weekOrder() {
+		let first = 1; // Monday
+		try {
+			const index = frappe.datetime.get_first_day_of_the_week_index();
+			if (index >= 0) first = index;
+		} catch (e) {
+			// an older desk without the helper: Monday
+		}
+		return WEEKDAYS.map((day, i) => WEEKDAYS[(first + i) % 7]);
+	}
+
 	function showWeekOffDialog(report, row, date, isWeekOff) {
+		const week = weekOrder();
 		const weekday = WEEKDAYS[new Date(`${date}T00:00:00`).getDay()];
 		const who = frappe.utils.escape_html(row.employee_name || row.employee);
 
+		// no End Date: open-ended, the week off runs on from the date
 		const run = (method, values, done, args = {}) => {
-			if (!values.to_date) {
-				dialog.get_field("to_date").$input.focus();
-				return;
-			}
-			if (values.to_date < date) {
+			if (values.to_date && values.to_date < date) {
 				frappe.msgprint(
 					__("End Date cannot be before {0}.", [frappe.datetime.str_to_user(date)]),
 				);
@@ -1212,7 +1213,7 @@ frappe.provide("frappe.views");
 					method,
 					type: "POST",
 					args: Object.assign(
-						{ employee: row.employee, from_date: date, to_date: values.to_date },
+						{ employee: row.employee, from_date: date, to_date: values.to_date || null },
 						args,
 					),
 					freeze: true,
@@ -1222,10 +1223,10 @@ frappe.provide("frappe.views");
 					dialog.hide();
 					const range = {
 						from_date: result.from_date || date,
-						to_date: result.to_date || values.to_date,
+						to_date: values.to_date ? result.to_date || values.to_date : null,
 					};
 					const lines = [done(range)];
-					if (result.restored_to) {
+					if (result.restored_to && range.to_date) {
 						lines.push(
 							__("Back on {0} from {1}.", [
 								frappe.utils.escape_html(result.restored_to),
@@ -1265,11 +1266,12 @@ frappe.provide("frappe.views");
 
 		const span = (range) => [
 			frappe.datetime.str_to_user(range.from_date),
-			frappe.datetime.str_to_user(range.to_date),
+			range.to_date ? frappe.datetime.str_to_user(range.to_date) : "",
 		];
 
 		const dialog = new frappe.ui.Dialog({
 			title: __("Week Off"),
+			size: "large",
 			fields: [
 				{
 					fieldtype: "Data",
@@ -1286,14 +1288,16 @@ frappe.provide("frappe.views");
 					read_only: 1,
 					default: date,
 				},
-				{ fieldtype: "Date", fieldname: "to_date", label: __("End Date"), reqd: 1 },
+				{ fieldtype: "Date", fieldname: "to_date", label: __("End Date") },
 				{ fieldtype: "Section Break" },
 				{
 					fieldtype: "MultiCheck",
 					fieldname: "week_off_days",
 					label: __("Week Off Days"),
-					columns: 4,
-					options: WEEK_ORDER.map((day) => ({
+					// one row, in the site's week order
+					columns: 7,
+					sort_options: false,
+					options: week.map((day) => ({
 						label: __(day),
 						value: day,
 						checked: day === weekday,
@@ -1302,21 +1306,30 @@ frappe.provide("frappe.views");
 			],
 			primary_action_label: __("Change Week Off"),
 			primary_action(values) {
-				weekOffAction(CHANGE_WEEK_OFF_METHOD, values, "{0}: {1} week off from {2} to {3}.");
+				weekOffAction(CHANGE_WEEK_OFF_METHOD, values, [
+					"{0}: {1} week off from {2} to {3}.",
+					"{0}: {1} week off from {2}.",
+				]);
 			},
 		});
 
-		const weekOffAction = (method, values, message) => {
+		// ``messages``: [with an End Date, open-ended]
+		const weekOffAction = (method, values, messages) => {
 			const days = values.week_off_days || [];
 			if (!days.length) {
 				frappe.msgprint(__("Tick at least one Week Off Day."));
 				return;
 			}
-			const ordered = WEEK_ORDER.filter((day) => days.includes(day));
+			const ordered = week.filter((day) => days.includes(day));
 			run(
 				method,
 				values,
-				(v) => __(message, [who, ordered.map((day) => __(day)).join(" & "), ...span(v)]),
+				(v) =>
+					__(v.to_date ? messages[0] : messages[1], [
+						who,
+						ordered.map((day) => __(day)).join(" & "),
+						...span(v),
+					]),
 				{ weekdays: JSON.stringify(ordered) },
 			);
 		};
@@ -1325,14 +1338,20 @@ frappe.provide("frappe.views");
 			weekOffAction(
 				ADD_WEEK_OFF_METHOD,
 				dialog.get_values(true),
-				"{0}: {1} added as a week off from {2} to {3}.",
+				[
+					"{0}: {1} added as a week off from {2} to {3}.",
+					"{0}: {1} added as a week off from {2}.",
+				],
 			),
 		);
 		dialog.add_custom_action(__("Remove Week Off"), () =>
 			weekOffAction(
 				REMOVE_WEEK_OFF_METHOD,
 				dialog.get_values(true),
-				"{0}: no {1} week off from {2} to {3}.",
+				[
+					"{0}: no {1} week off from {2} to {3}.",
+					"{0}: no {1} week off from {2}.",
+				],
 			),
 		);
 		dialog.show();
