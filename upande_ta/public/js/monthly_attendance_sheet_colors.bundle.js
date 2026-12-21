@@ -489,6 +489,44 @@ frappe.provide("frappe.views");
 		}
 	}
 
+	/** HRMS refuses a date range longer than this many days. */
+	const MAX_RANGE_DAYS = 90;
+
+	/** Keep the Date Range within HRMS' 90 days instead of stopping on its
+	 * error: a Start Date that puts the End Date out of reach moves the End
+	 * Date to 90 days on, and an End Date too far out moves the Start Date. */
+	function clampDateRange(report) {
+		const hook = (fieldname, fix) => {
+			const filter = report.get_filter && report.get_filter(fieldname);
+			if (!filter || filter.__ta_range_hooked) return;
+			filter.__ta_range_hooked = true;
+			const prior = filter.on_change;
+			filter.on_change = function () {
+				const start = report.get_filter_value("start_date");
+				const end = report.get_filter_value("end_date");
+				if (start && end) {
+					const days = frappe.datetime.get_day_diff(end, start);
+					if (days > MAX_RANGE_DAYS || days < 0) {
+						// setting the other date runs its own change, which refreshes
+						fix(start, end);
+						return;
+					}
+				}
+				return prior ? prior.apply(this, arguments) : undefined;
+			};
+		};
+		try {
+			hook("start_date", (start) =>
+				report.set_filter_value("end_date", frappe.datetime.add_days(start, MAX_RANGE_DAYS)),
+			);
+			hook("end_date", (start, end) =>
+				report.set_filter_value("start_date", frappe.datetime.add_days(end, -MAX_RANGE_DAYS)),
+			);
+		} catch (e) {
+			console.warn("[MAS date range]", e);
+		}
+	}
+
 	function addGreenhouseGroupBy(settings) {
 		if (!(frappe.boot && frappe.boot.upande_ta_group_by_greenhouse)) return;
 		const groupBy = settings.filters.find((df) => df && df.fieldname === "group_by");
@@ -536,15 +574,6 @@ frappe.provide("frappe.views");
 		"Thursday",
 		"Friday",
 		"Saturday",
-	];
-	const WEEK_ORDER = [
-		"Monday",
-		"Tuesday",
-		"Wednesday",
-		"Thursday",
-		"Friday",
-		"Saturday",
-		"Sunday",
 	];
 
 	/** Clicking an employee's day cell changes their week off from that day:
@@ -612,6 +641,501 @@ frappe.provide("frappe.views");
 			frappe.model.can_submit("Shift Assignment") &&
 			!(frappe.boot && frappe.boot.upande_ta_shift_change_disabled)
 		);
+	}
+
+	const BWO = "upande_ta.upande_ta.doctype.bulk_week_off.bulk_week_off";
+
+	function canBulkWeekOff() {
+		return (
+			frappe.model.can_create("Bulk Week Off") &&
+			frappe.model.can_submit("Bulk Week Off") &&
+			!(frappe.boot && frappe.boot.upande_ta_week_off_change_disabled)
+		);
+	}
+
+	/** "Bulk Week Off" under the sheet's Actions: puts the ticked employees of
+	 * the sheet on one week off, through a submitted Bulk Week Off. The page
+	 * keeps one item per label in a group, so adding it on every render is safe. */
+	function addBulkWeekOffButton(report) {
+		if (!report.page || !canBulkWeekOff()) return;
+		report.page.add_inner_button(
+			__("Bulk Week Off"),
+			() => showBulkWeekOffDialog(report),
+			__("Actions"),
+		);
+	}
+
+	function sheetEmployees(report) {
+		const seen = new Map();
+		(report.data || []).forEach((row) => {
+			if (row && row.employee && !row._is_summary && !seen.has(row.employee)) {
+				seen.set(row.employee, row.employee_name || row.employee);
+			}
+		});
+		return [...seen].map(([value, name]) => ({ value, name, checked: 0 }));
+	}
+
+	const SHEET_FILTER_KEYS = ["company", "employee", "department", "branch", "employment_type", "unit_division"];
+
+	function sheetFilters(report) {
+		const filters = {};
+		SHEET_FILTER_KEYS.forEach((key) => {
+			try {
+				const value = report.get_filter_value(key);
+				if (value) filters[key] = value;
+			} catch (e) {
+				// a filter this site does not have
+			}
+		});
+		return filters;
+	}
+
+	/** ``{options, details}`` for the dialog, all unticked: the sheet's own
+	 * rows when it has any and ``company`` is the sheet's, otherwise the
+	 * active employees the sheet's filters pick for ``company``. The unit is
+	 * left to the dialog's Unit pick, which starts on the sheet's. */
+	function loadBulkWeekOffEmployees(report, company) {
+		const sheetRows = sheetEmployees(report);
+		if (sheetRows.length && (company || "") === (report.get_filter_value("company") || "")) {
+			return frappe
+				.call({
+					method: `${BWO}.employee_details`,
+					args: { employees: sheetRows.map((o) => o.value) },
+				})
+				.then((r) => ({ options: sheetRows, details: (r && r.message) || {} }));
+		}
+		const filters = sheetFilters(report);
+		delete filters.unit_division;
+		if (company) filters.company = company;
+		else delete filters.company;
+		return frappe
+			.call({ method: `${BWO}.sheet_employees`, args: { filters } })
+			.then((r) => {
+				const result = (r && r.message) || {};
+				return {
+					options: (result.rows || []).map((row) => ({
+						value: row.employee,
+						name: row.employee_name || row.employee,
+						checked: 0,
+					})),
+					details: result,
+				};
+			});
+	}
+
+	let bulkWeekOffNamesCache;
+	/** every Company and Holiday List name, to size those fields to the
+	 * longest one */
+	function bulkWeekOffNames() {
+		if (!bulkWeekOffNamesCache) {
+			const names = (doctype) => frappe.db.get_list(doctype, { pluck: "name", limit: 0 });
+			bulkWeekOffNamesCache = Promise.all([names("Company"), names("Holiday List")]).then(
+				([company, holiday_list]) => ({ company, holiday_list }),
+				() => ({ company: [], holiday_list: [] }),
+			);
+		}
+		return bulkWeekOffNamesCache;
+	}
+
+	function showBulkWeekOffDialog(report) {
+		const company = report.get_filter_value("company") || "";
+		frappe.dom.freeze(__("Loading employees..."));
+		Promise.all([loadBulkWeekOffEmployees(report, company), bulkWeekOffNames()])
+			.then(([{ options, details }, names]) =>
+				openBulkWeekOffDialog(report, company, options, details, names),
+			)
+			.finally(() => frappe.dom.unfreeze());
+	}
+
+	/** Size each field's column to the longest text it can hold, so no value
+	 * is cut off; columns that do not fit on the row wrap to the next. */
+	function sizeBulkWeekOffColumns(dialog, texts) {
+		const canvas = document.createElement("canvas").getContext("2d");
+		dialog.$wrapper.find(".form-section").each((i, section) => {
+			const $body = $(section).find(".section-body").first();
+			const $columns = $body.children(".form-column");
+			const controlOf = (column) => column.querySelector(".frappe-control[data-fieldname]");
+			const named = (column) => controlOf(column) && controlOf(column).dataset.fieldname in texts;
+			if (!$columns.toArray().some(named)) return;
+			$body.css({ display: "flex", flexWrap: "wrap", columnGap: "16px" });
+			$columns.each((j, column) => {
+				if (!named(column)) return;
+				const control = controlOf(column);
+				const fieldname = control.dataset.fieldname;
+				const input = control.querySelector("input, select, button") || control;
+				const style = getComputedStyle(input);
+				canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+				const longest = Math.max(
+					60,
+					...(texts[fieldname] || [input.value || ""]).map((t) => canvas.measureText(String(t)).width),
+				);
+				// padding and the Link arrow
+				$(column).css({ flex: `1 0 ${Math.ceil(longest) + 48}px`, maxWidth: "none", padding: 0 });
+			});
+		});
+	}
+
+	/** The dialog's employee list: plain checkboxes built in one pass and
+	 * looked up from a map, so a few thousand employees open and filter at
+	 * once (Frappe's MultiCheck searches the DOM once per option). */
+	function employeeChecklist($parent, options) {
+		const esc = frappe.utils.escape_html;
+		$parent.html(`
+			<div class="ta-bwo-list-head" style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+				<button class="btn btn-xs btn-default" data-action="all">${__("Select All")}</button>
+				<button class="btn btn-xs btn-default" data-action="none">${__("Unselect All")}</button>
+				<span class="text-muted ta-bwo-count"></span>
+			</div>
+			<div class="ta-bwo-list" style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); column-gap:16px; align-content:start; max-height:50vh; overflow-y:auto; overflow-x:hidden;">${options
+				.map(
+					(o, i) => `<label style="display:flex; gap:6px; align-items:flex-start; min-width:0; margin:0 0 6px; overflow-wrap:anywhere;">
+						<input type="checkbox" data-index="${i}" ${o.checked ? "checked" : ""} style="margin-top:3px;">
+						<span>${o.label}</span></label>`,
+				)
+				.join("")}</div>`);
+		const boxes = [...$parent[0].querySelectorAll(".ta-bwo-list input[type=checkbox]")];
+		const rows = boxes.map((box) => box.closest("label"));
+		const shown = boxes.map(() => true);
+		const $count = $parent.find(".ta-bwo-count");
+		const count = () => {
+			const ticked = boxes.filter((box) => box.checked).length;
+			$count.text(__("{0} ticked · {1} shown", [ticked, shown.filter(Boolean).length]));
+		};
+		$parent.on("change", ".ta-bwo-list input", count);
+		$parent.on("click", "[data-action]", (e) => {
+			e.preventDefault();
+			const tick = $(e.currentTarget).attr("data-action") === "all";
+			boxes.forEach((box, i) => {
+				if (shown[i]) box.checked = tick;
+			});
+			count();
+		});
+		count();
+		return {
+			/** show only ``keep`` (a Set of employees); ticks are kept, shown or not */
+			filter(keep) {
+				options.forEach((o, i) => {
+					shown[i] = keep.has(o.value);
+					rows[i].style.display = shown[i] ? "" : "none";
+				});
+				count();
+			},
+			/** tick (or untick) these employees */
+			tick(values, on = true) {
+				options.forEach((o, i) => {
+					if (values.has(o.value)) boxes[i].checked = on;
+				});
+				count();
+			},
+			/** every ticked employee, including ones a later pick hid */
+			checked: () => options.filter((o, i) => boxes[i].checked).map((o) => o.value),
+			loading() {
+				$parent.find(".ta-bwo-list").css("opacity", 0.4);
+			},
+		};
+	}
+
+	function addBulkWeekOffStyle() {
+		if (document.getElementById("ta-bwo-style")) return;
+		$("<style id='ta-bwo-style'>")
+			.text(
+				`.selectable-item .ta-bwo-check {
+					display: inline-flex; align-items: center; justify-content: center;
+					width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px;
+					border: 1px solid var(--gray-500); border-radius: 4px; background: transparent;
+				}
+				/* Frappe's own checkbox colours, which follow the light and dark theme;
+				   the tick takes the panel colour so it contrasts with either */
+				.selectable-item.selected .ta-bwo-check {
+					background-color: var(--primary); background-image: var(--checkbox-gradient);
+					border-color: var(--primary);
+				}
+				.selectable-item.selected .ta-bwo-check::after {
+					content: ""; width: 4px; height: 8px; margin-top: -2px;
+					border: solid var(--fg-color); border-width: 0 2px 2px 0; transform: rotate(45deg);
+				}
+				.selectable-item:has(.ta-bwo-check) .multiselect-check { display: none; }`,
+			)
+			.appendTo(document.head);
+	}
+
+	function openBulkWeekOffDialog(report, company, options, details, names = {}) {
+		addBulkWeekOffStyle();
+		const esc = frappe.utils.escape_html;
+		let people = {};
+		const info = (e) => people[e] || {};
+		const choices = (key) =>
+			[""].concat([...new Set(options.map((o) => info(o.value)[key]).filter(Boolean))].sort());
+
+		let dialog;
+		let list;
+		const picks = (fieldname) =>
+			new Set(dialog ? [].concat(dialog.get_value(fieldname) || []).filter(Boolean) : []);
+		/** whether employee ``e`` matches the picks, leaving out ``skip`` so a
+		 * pick's own choices are not narrowed by itself */
+		const matches = (e, skip) => {
+			const unit = details.unit_label && dialog ? dialog.get_value("unit") : "";
+			const designations = picks("designation");
+			const employees = picks("employee");
+			return (
+				(skip === "unit" || !unit || info(e).unit === unit) &&
+				(skip === "designation" || !designations.size || designations.has(info(e).designation)) &&
+				(skip === "employee" || !employees.size || employees.has(e))
+			);
+		};
+		const applyFilters = () => {
+			if (!dialog || !list) return;
+			const unit = details.unit_label ? dialog.get_value("unit") : "";
+			// the picks only narrow what is shown; ticking is left to the user
+			list.filter(new Set(options.map((o) => o.value).filter((e) => matches(e))));
+		};
+
+		// (re)build the list and the Unit / Designation choices from
+		// ``options`` and ``details``
+		const fill = () => {
+			people = details.employees || {};
+			// name, payroll number and unit; designation is the filter above
+			options.forEach((o) => {
+				const extra = [info(o.value).payroll || o.value, info(o.value).unit].filter(Boolean).map(esc);
+				o.label = `${esc(o.name || o.value)} <span class="text-muted">${extra.join(" · ")}</span>`;
+			});
+			if (!dialog) return;
+			// a pick the new list has no employee for is cleared
+			const keepPick = (fieldname) => {
+				const field = dialog.get_field(fieldname);
+				if (!field) return;
+				const was = dialog.get_value(fieldname);
+				if (field.df.fieldtype === "Select") {
+					field.df.options = choices(fieldname);
+					field.refresh();
+				}
+				const have = fieldname === "employee" ? options.map((o) => o.value) : choices(fieldname);
+				if (Array.isArray(was)) {
+					const kept = was.filter((v) => have.includes(v));
+					if (kept.length !== was.length) field.set_value(kept);
+				} else if (was && !have.includes(was)) field.set_value("");
+			};
+			keepPick("unit");
+			keepPick("designation");
+			keepPick("employee");
+			list = employeeChecklist(dialog.get_field("employees_html").$wrapper, options);
+			pickedEmployees = new Set();
+			tickPickedEmployees();
+			resize();
+			applyFilters();
+		};
+		const resize = () =>
+			sizeBulkWeekOffColumns(dialog, {
+				company: names.company || [],
+				unit: choices("unit"),
+				designation: choices("designation"),
+				employee: options.map((o) => o.name || o.value),
+				holiday_list: names.holiday_list || [],
+				from_date: [frappe.datetime.str_to_user("2026-12-31")],
+				to_date: [frappe.datetime.str_to_user("2026-12-31")],
+			});
+		fill();
+
+		const filters = [
+			{
+				fieldtype: "Link",
+				fieldname: "company",
+				label: __("Company"),
+				options: "Company",
+				default: company,
+				onchange() {
+					const picked = dialog.get_value("company") || "";
+					if (picked === company) return;
+					company = picked;
+					list && list.loading();
+					loadBulkWeekOffEmployees(report, company).then((loaded) => {
+						options = loaded.options;
+						details = loaded.details;
+						fill();
+					});
+				},
+			},
+		];
+		// searchable, offering only what the listed employees have
+		const pick = (fieldname, label, doctype) =>
+			doctype
+				? {
+						fieldtype: "Link",
+						fieldname,
+						label,
+						options: doctype,
+						get_query: () => ({ filters: { name: ["in", choices(fieldname).filter(Boolean)] } }),
+						onchange: () => applyFilters(),
+					}
+				: { fieldtype: "Select", fieldname, label, options: choices(fieldname), onchange: () => applyFilters() };
+		if (details.unit_label) {
+			filters.push(
+				Object.assign(pick("unit", details.unit_label, details.unit_doctype), {
+					default: report.get_filter_value("unit_division") || "",
+				}),
+			);
+		}
+		// several at once, searched in the popup's own list
+		const MATCHES_SHOWN = 50;
+		const search = (items, txt) => {
+			const words = (txt || "").toLowerCase().split(/\s+/).filter(Boolean);
+			return items
+				.filter((item) => {
+					const text = `${item.label} ${item.description}`.replace(/<[^>]*>/g, "").toLowerCase();
+					return words.every((w) => text.includes(w));
+				})
+				.slice(0, MATCHES_SHOWN);
+		};
+		filters.push({
+			fieldtype: "MultiSelectList",
+			fieldname: "designation",
+			label: __("Designation"),
+			// the designations of the employees the Unit and Employee picks leave
+			get_data: (txt) =>
+				search(
+					[
+						...new Set(
+							options
+								.filter((o) => matches(o.value, "designation") || picks("designation").has(info(o.value).designation))
+								.map((o) => info(o.value).designation)
+								.filter(Boolean),
+						),
+					]
+						.sort()
+						.map((d) => ({ value: d, label: `<span class="ta-bwo-check"></span>${esc(d)}`, description: "" })),
+					txt,
+				),
+			onchange: () => applyFilters(),
+		});
+		// employees picked in the Employee filter are ticked in the list, and
+		// untick when taken out of it
+		let pickedEmployees = new Set();
+		const tickPickedEmployees = () => {
+			if (!list) return;
+			const now = picks("employee");
+			list.tick(new Set([...now].filter((e) => !pickedEmployees.has(e))), true);
+			list.tick(new Set([...pickedEmployees].filter((e) => !now.has(e))), false);
+			pickedEmployees = now;
+		};
+		filters.push({
+			fieldtype: "MultiSelectList",
+			fieldname: "employee",
+			label: __("Employee"),
+			// the employees the Unit and Designation picks leave
+			get_data: (txt) =>
+				search(
+					options.filter((o) => matches(o.value, "employee") || picks("employee").has(o.value)).map((o) => ({
+						value: o.value,
+						// a checkbox before the name, ticked while selected (styled below)
+						label: `<span class="ta-bwo-check"></span>${esc(o.name || o.value)}`,
+						description: esc([info(o.value).payroll || o.value, info(o.value).unit].filter(Boolean).join(" · ")),
+					})),
+					txt,
+				),
+			onchange: () => {
+				tickPickedEmployees();
+				applyFilters();
+			},
+		});
+
+		dialog = new frappe.ui.Dialog({
+			title: __("Bulk Week Off"),
+			size: "extra-large",
+			fields: [
+				// one row of filters (Company, Unit, Designation, Employee), then
+				// one of Week Off, Start Date, End Date, each field its column's width
+				...filters.flatMap((df, i) => (i ? [{ fieldtype: "Column Break" }, df] : [df])),
+				{ fieldtype: "Section Break" },
+				{
+					fieldtype: "Link",
+					fieldname: "holiday_list",
+					label: __("Week Off"),
+					options: "Holiday List",
+					reqd: 1,
+				},
+				{ fieldtype: "Column Break" },
+				{ fieldtype: "Date", fieldname: "from_date", label: __("Start Date"), reqd: 1 },
+				{ fieldtype: "Column Break" },
+				{ fieldtype: "Date", fieldname: "to_date", label: __("End Date") },
+				{ fieldtype: "Section Break", label: __("Employees") },
+				{ fieldtype: "HTML", fieldname: "employees_html" },
+			],
+			primary_action_label: __("Submit"),
+			primary_action(values) {
+				const employees = list.checked();
+				if (!employees.length) {
+					frappe.msgprint(__("Tick at least one employee."));
+					return;
+				}
+				if (values.to_date && values.to_date < values.from_date) {
+					frappe.msgprint(__("End Date cannot be before Start Date."));
+					return;
+				}
+				const args = {
+					company,
+					holiday_list: values.holiday_list,
+					from_date: values.from_date,
+					to_date: values.to_date || null,
+					employees,
+				};
+				frappe
+					.call({ method: `${BWO}.preview_from_sheet`, args, freeze: true })
+					.then((r) =>
+						upande_ta.holiday_overlap.confirm(
+							(r && r.message) || {},
+							__("Submit and put {0} employee(s) on {1}?", [
+								employees.length,
+								esc(values.holiday_list),
+							]),
+						),
+					)
+					.then(() =>
+						frappe.call({
+							method: `${BWO}.submit_from_sheet`,
+							type: "POST",
+							args,
+							freeze: true,
+						}),
+					)
+					.then((r) => {
+						dialog.hide();
+						showBulkWeekOffResult((r && r.message) || {});
+						report.refresh();
+					})
+					.catch(() => {});
+			},
+		});
+		list = employeeChecklist(dialog.get_field("employees_html").$wrapper, options);
+		dialog.show();
+		resize();
+		applyFilters();
+	}
+
+	function showBulkWeekOffResult(result) {
+		const esc = frappe.utils.escape_html;
+		const link = (doctype, name) =>
+			`<a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(name)}" target="_blank">${esc(name)}</a>`;
+		const rows = (result.rows || [])
+			.map(
+				(r) => `<tr><td>${esc(r.employee_name || r.employee)}</td><td>${esc(__(r.change || ""))}</td>
+					<td>${r.assignment ? link("Holiday List Assignment", r.assignment) : ""}</td>
+					<td>${(r.cancelled || "")
+						.split(", ")
+						.filter(Boolean)
+						.map((n) => link("Holiday List Assignment", n))
+						.join(", ")}</td>
+					<td>${r.returned ? link("Holiday List Assignment", r.returned) : ""}</td></tr>`,
+			)
+			.join("");
+		frappe.msgprint({
+			title: __("Bulk Week Off {0}", [esc(result.name || "")]),
+			indicator: "green",
+			wide: true,
+			message: `${link("Bulk Week Off", result.name)}
+				<table class="table table-bordered table-sm" style="margin-top:8px">
+				<thead><tr><th>${__("Employee")}</th><th>${__("Change")}</th><th>${__("Assignment")}</th><th>${__("Cancelled")}</th><th>${__("Back On")}</th></tr></thead>
+				<tbody>${rows}</tbody></table>`,
+		});
 	}
 
 	function shiftScheduleHtml(schedule) {
@@ -697,16 +1221,26 @@ frappe.provide("frappe.views");
 		dialog.show();
 	}
 
+	/** The weekdays in order from System Settings' First Day of the Week. */
+	function weekOrder() {
+		let first = 1; // Monday
+		try {
+			const index = frappe.datetime.get_first_day_of_the_week_index();
+			if (index >= 0) first = index;
+		} catch (e) {
+			// an older desk without the helper: Monday
+		}
+		return WEEKDAYS.map((day, i) => WEEKDAYS[(first + i) % 7]);
+	}
+
 	function showWeekOffDialog(report, row, date, isWeekOff) {
+		const week = weekOrder();
 		const weekday = WEEKDAYS[new Date(`${date}T00:00:00`).getDay()];
 		const who = frappe.utils.escape_html(row.employee_name || row.employee);
 
+		// no End Date: open-ended, the week off runs on from the date
 		const run = (method, values, done, args = {}) => {
-			if (!values.to_date) {
-				dialog.get_field("to_date").$input.focus();
-				return;
-			}
-			if (values.to_date < date) {
+			if (values.to_date && values.to_date < date) {
 				frappe.msgprint(
 					__("End Date cannot be before {0}.", [frappe.datetime.str_to_user(date)]),
 				);
@@ -717,7 +1251,7 @@ frappe.provide("frappe.views");
 					method,
 					type: "POST",
 					args: Object.assign(
-						{ employee: row.employee, from_date: date, to_date: values.to_date },
+						{ employee: row.employee, from_date: date, to_date: values.to_date || null },
 						args,
 					),
 					freeze: true,
@@ -727,10 +1261,10 @@ frappe.provide("frappe.views");
 					dialog.hide();
 					const range = {
 						from_date: result.from_date || date,
-						to_date: result.to_date || values.to_date,
+						to_date: values.to_date ? result.to_date || values.to_date : null,
 					};
 					const lines = [done(range)];
-					if (result.restored_to) {
+					if (result.restored_to && range.to_date) {
 						lines.push(
 							__("Back on {0} from {1}.", [
 								frappe.utils.escape_html(result.restored_to),
@@ -770,11 +1304,12 @@ frappe.provide("frappe.views");
 
 		const span = (range) => [
 			frappe.datetime.str_to_user(range.from_date),
-			frappe.datetime.str_to_user(range.to_date),
+			range.to_date ? frappe.datetime.str_to_user(range.to_date) : "",
 		];
 
 		const dialog = new frappe.ui.Dialog({
 			title: __("Week Off"),
+			size: "large",
 			fields: [
 				{
 					fieldtype: "Data",
@@ -791,14 +1326,16 @@ frappe.provide("frappe.views");
 					read_only: 1,
 					default: date,
 				},
-				{ fieldtype: "Date", fieldname: "to_date", label: __("End Date"), reqd: 1 },
+				{ fieldtype: "Date", fieldname: "to_date", label: __("End Date") },
 				{ fieldtype: "Section Break" },
 				{
 					fieldtype: "MultiCheck",
 					fieldname: "week_off_days",
 					label: __("Week Off Days"),
-					columns: 4,
-					options: WEEK_ORDER.map((day) => ({
+					// one row, in the site's week order
+					columns: 7,
+					sort_options: false,
+					options: week.map((day) => ({
 						label: __(day),
 						value: day,
 						checked: day === weekday,
@@ -807,21 +1344,30 @@ frappe.provide("frappe.views");
 			],
 			primary_action_label: __("Change Week Off"),
 			primary_action(values) {
-				weekOffAction(CHANGE_WEEK_OFF_METHOD, values, "{0}: {1} week off from {2} to {3}.");
+				weekOffAction(CHANGE_WEEK_OFF_METHOD, values, [
+					"{0}: {1} week off from {2} to {3}.",
+					"{0}: {1} week off from {2}.",
+				]);
 			},
 		});
 
-		const weekOffAction = (method, values, message) => {
+		// ``messages``: [with an End Date, open-ended]
+		const weekOffAction = (method, values, messages) => {
 			const days = values.week_off_days || [];
 			if (!days.length) {
 				frappe.msgprint(__("Tick at least one Week Off Day."));
 				return;
 			}
-			const ordered = WEEK_ORDER.filter((day) => days.includes(day));
+			const ordered = week.filter((day) => days.includes(day));
 			run(
 				method,
 				values,
-				(v) => __(message, [who, ordered.map((day) => __(day)).join(" & "), ...span(v)]),
+				(v) =>
+					__(v.to_date ? messages[0] : messages[1], [
+						who,
+						ordered.map((day) => __(day)).join(" & "),
+						...span(v),
+					]),
 				{ weekdays: JSON.stringify(ordered) },
 			);
 		};
@@ -830,16 +1376,35 @@ frappe.provide("frappe.views");
 			weekOffAction(
 				ADD_WEEK_OFF_METHOD,
 				dialog.get_values(true),
-				"{0}: {1} added as a week off from {2} to {3}.",
+				[
+					"{0}: {1} added as a week off from {2} to {3}.",
+					"{0}: {1} added as a week off from {2}.",
+				],
 			),
 		);
 		dialog.add_custom_action(__("Remove Week Off"), () =>
 			weekOffAction(
 				REMOVE_WEEK_OFF_METHOD,
 				dialog.get_values(true),
-				"{0}: no {1} week off from {2} to {3}.",
+				[
+					"{0}: no {1} week off from {2} to {3}.",
+					"{0}: no {1} week off from {2}.",
+				],
 			),
 		);
+		// the days on one row, each as wide as its name: MultiCheck's equal
+		// grid columns are narrower than "Wednesday" and break it in two
+		const days = dialog.get_field("week_off_days");
+		if (days && days.$checkbox_area) {
+			days.$checkbox_area.css({
+				display: "flex",
+				flexWrap: "wrap",
+				justifyContent: "space-between",
+				columnGap: "16px",
+				rowGap: "4px",
+			});
+			days.$checkbox_area.find(".checkbox, label").css({ whiteSpace: "nowrap", margin: 0 });
+		}
 		dialog.show();
 	}
 
@@ -1219,6 +1784,7 @@ frappe.provide("frappe.views");
 				applyPayrollOnCompanyChange(this);
 				applyPayrollOnOpen(this);
 				ensureYearOnModeChange(this);
+				clampDateRange(this);
 				ensureYear(this);
 				refreshStalePayrollPeriod(this);
 			}
@@ -1230,6 +1796,9 @@ frappe.provide("frappe.views");
 		// remembered filter has been applied by then.
 		const origRefresh = QR.prototype.refresh;
 		QR.prototype.refresh = function () {
+			// before the run: a run stopped by a missing filter never reaches
+			// the step that fills Actions, and Actions stays hidden while empty
+			if (this.report_name === REPORT) addBulkWeekOffButton(this);
 			if (this.report_name === REPORT && !this.__ta_payroll_checked) {
 				this.__ta_payroll_checked = true;
 				try {
@@ -1244,6 +1813,15 @@ frappe.provide("frappe.views");
 				}
 			}
 			return origRefresh.apply(this, arguments);
+		};
+
+		// the report clears its toolbar on load and fills Actions here, with
+		// or without data, so Bulk Week Off goes in alongside
+		const origCardButton = QR.prototype.add_card_button_to_toolbar;
+		QR.prototype.add_card_button_to_toolbar = function () {
+			const out = origCardButton ? origCardButton.apply(this, arguments) : undefined;
+			if (this.report_name === REPORT) addBulkWeekOffButton(this);
+			return out;
 		};
 
 		const origRender = QR.prototype.render_datatable;

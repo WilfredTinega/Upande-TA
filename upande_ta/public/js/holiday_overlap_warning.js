@@ -3,8 +3,9 @@
 /**
  * The confirmation Holiday Assignment Tool and Bulk Week Off show before they
  * write Holiday List Assignments, built from holiday_overlap.preview on the
- * server: days an existing assignment will lose (back-dated ones flagged), a
- * later assignment that takes over again, and days left with no week off.
+ * server: days an existing assignment will lose (back-dated ones flagged),
+ * assignments it cancels, a later assignment that takes over again, and days
+ * left with no week off.
  */
 frappe.provide("upande_ta.holiday_overlap");
 
@@ -27,6 +28,11 @@ frappe.provide("upande_ta.holiday_overlap");
 					(r.backdated ? `<span class="indicator-pill orange">${__("Back-dated")}</span> ` : "") +
 						__("{0}: replaces {1}", [span(r.from_date, r.to_date), `<b>${esc(r.holiday_list)}</b>`]) +
 						(r.new ? ` → ${esc(r.new)}` : ` → <b class="text-danger">${__("nothing")}</b>`)
+				);
+			});
+			(e.cancelled || []).forEach((r) => {
+				lines.push(
+					__("Cancels {0} from {1} ({2})", [`<b>${esc(r.holiday_list)}</b>`, day(r.from_date), esc(r.name)])
 				);
 			});
 			(e.later || []).forEach((r) => {

@@ -202,6 +202,28 @@ class IntegrationTestWeekOffChange(_TestCase):
 		self.assertEqual(self._on("2030-03-25"), BASE)
 		self.assertEqual(result["restored_to"], BASE)
 
+	def test_no_end_date_runs_on_and_cancels_later_changes(self):
+		"""Open-ended: the new week off holds from the week clicked on, and a
+		change already planned after it is cancelled, not left to take over."""
+		later = self._change("2030-06-07", "2030-06-30")  # a Friday window in June
+
+		result = self._change("2030-03-08", None)
+
+		self.assertIsNone(result["to_date"])
+		self.assertEqual(result["from_date"], "2030-03-04")
+		for date in ("2030-03-04", "2030-06-10", "2030-12-31"):
+			self.assertEqual(self._on(date), FRIDAY)
+		self.assertTrue(set(result["replaced"]) >= set(n for n in frappe.get_all(
+			"Holiday List Assignment",
+			filters={"assigned_to": self.employee, "from_date": [">", "2030-03-04"], "docstatus": 2},
+			pluck="name",
+		)))
+		self.assertFalse(frappe.db.exists(
+			"Holiday List Assignment",
+			{"assigned_to": self.employee, "from_date": [">", "2030-03-04"], "docstatus": 1},
+		), "nothing later is left to take over")
+		self.assertTrue(later["created"])
+
 	def test_changing_the_same_window_again_replaces_it(self):
 		first = self._change("2030-03-08", "2030-03-24")
 		second = self._change("2030-03-09", "2030-03-24")  # Saturday instead

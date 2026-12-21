@@ -13,7 +13,10 @@
   "current_holiday_list",
   "assigned_off_day",
   "employee_transfer",
-  "holiday_list_assignment"
+  "holiday_list_assignment",
+  "week_off_change",
+  "cancelled_assignments",
+  "return_assignment"
  ],
  "fields": [
   {
@@ -87,11 +90,34 @@
    "no_copy": 1,
    "options": "Holiday List Assignment",
    "read_only": 1
+  },
+  {
+   "fieldname": "week_off_change",
+   "fieldtype": "Select",
+   "label": "Week Off Change",
+   "options": "\nCreated\nChanged\nKept",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cancelled_assignments",
+   "fieldtype": "Small Text",
+   "label": "Cancelled Assignments",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "return_assignment",
+   "fieldtype": "Link",
+   "label": "Return Assignment",
+   "options": "Holiday List Assignment",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-05-09 02:04:44.274522",
+ "modified": "2026-12-21 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Bulk Week Off Detail",
