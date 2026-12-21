@@ -18,6 +18,7 @@
   "holiday_list",
   "column_break_assignment",
   "from_date",
+  "to_date",
   "holiday_list_start",
   "holiday_list_end",
   "section_break_employees",
@@ -114,11 +115,15 @@
    "options": "Employee"
   },
   {
-   "description": "Transfer date applied to every Employee Transfer created on submit.",
    "fieldname": "from_date",
    "fieldtype": "Date",
-   "label": "Scheduled Transfer Date",
+   "label": "Start Date",
    "reqd": 1
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "End Date"
   },
   {
    "fieldname": "holiday_list_start",
@@ -139,7 +144,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-28 08:00:00.000000",
+ "modified": "2026-12-21 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande TA",
  "name": "Bulk Week Off",

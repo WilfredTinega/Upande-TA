@@ -10,8 +10,8 @@ last on or before each date. So a change can:
 
 * **replace** days an existing assignment was covering — back-dated ones
   included, which rewrites rest days already worked or marked;
-* leave a **later** assignment in place that takes over again from its own
-  date (Bulk Week Off is open-ended and cancels nothing);
+* cancel assignments starting in its window (the tool) or on and after its
+  start (Bulk Week Off);
 * leave days **blank**: no holiday list at all, or a week with no week off,
   which the attendance sheet shows empty and absent marking fills.
 
@@ -42,8 +42,10 @@ def preview(changes: list) -> dict:
 
 	``cancel_in_window`` is the Holiday Assignment Tool's rule — assignments
 	starting inside the window are cancelled and the employee is handed back
-	to ``restore_to`` the day after. Without it (Bulk Week Off) the one
-	assignment is added and nothing is cancelled.
+	to ``restore_to`` the day after. ``replace_from`` is Bulk Week Off's —
+	assignments starting on or after ``from_date`` are cancelled and the one
+	new assignment runs on. With neither, the one assignment is added and a
+	later one takes over again.
 
 	Returns ``{"employees": [...], "total": n}`` listing only the employees
 	whose change reaches past its own dates or leaves days blank.
@@ -86,14 +88,14 @@ def preview(changes: list) -> dict:
 		blank_days = [str(d) for d in sorted(after) if not after[d] and before[d]]
 		weeks_without = _weeks_without_week_off(before, after, offs, start, window_end or end)
 		later = []
-		if not change.get("cancel_in_window"):
+		if not (change.get("cancel_in_window") or change.get("replace_from")):
 			later = [
 				{"from_date": str(getdate(r.from_date)), "holiday_list": r.holiday_list}
 				for r in rows
 				if getdate(r.from_date) > start
 			]
 
-		if replaced or blank_days or weeks_without or later:
+		if replaced or blank_days or weeks_without or later or cancelled:
 			found.append(
 				{
 					"employee": employee,
@@ -142,11 +144,23 @@ def _apply(rows, change, start, window_end):
 	kept = list(rows)
 	if change.get("cancel_in_window"):
 		last = window_end or start
-		cancelled = [r.name for r in rows if start <= getdate(r.from_date) <= last]
-		kept = [r for r in rows if r.name not in cancelled]
+		cancelled = [r for r in rows if start <= getdate(r.from_date) <= last]
 		boundaries = plan_segments(change["holiday_list"], start, window_end, [], change.get("restore_to"))
 	else:
+		if change.get("replace_from"):
+			# the one starting that day is kept when it is already on the list
+			cancelled = [
+				r
+				for r in rows
+				if getdate(r.from_date) > start
+				or (getdate(r.from_date) == start and r.holiday_list != change["holiday_list"])
+			]
 		boundaries = [(start, change["holiday_list"])]
+	kept = [r for r in rows if r not in cancelled]
+	cancelled = [
+		{"name": r.name, "holiday_list": r.holiday_list, "from_date": str(getdate(r.from_date))}
+		for r in cancelled
+	]
 
 	starts = {getdate(r.from_date) for r in kept}
 	list_ends = dict(
