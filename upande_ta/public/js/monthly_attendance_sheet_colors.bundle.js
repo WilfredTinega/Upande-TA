@@ -489,6 +489,44 @@ frappe.provide("frappe.views");
 		}
 	}
 
+	/** HRMS refuses a date range longer than this many days. */
+	const MAX_RANGE_DAYS = 90;
+
+	/** Keep the Date Range within HRMS' 90 days instead of stopping on its
+	 * error: a Start Date that puts the End Date out of reach moves the End
+	 * Date to 90 days on, and an End Date too far out moves the Start Date. */
+	function clampDateRange(report) {
+		const hook = (fieldname, fix) => {
+			const filter = report.get_filter && report.get_filter(fieldname);
+			if (!filter || filter.__ta_range_hooked) return;
+			filter.__ta_range_hooked = true;
+			const prior = filter.on_change;
+			filter.on_change = function () {
+				const start = report.get_filter_value("start_date");
+				const end = report.get_filter_value("end_date");
+				if (start && end) {
+					const days = frappe.datetime.get_day_diff(end, start);
+					if (days > MAX_RANGE_DAYS || days < 0) {
+						// setting the other date runs its own change, which refreshes
+						fix(start, end);
+						return;
+					}
+				}
+				return prior ? prior.apply(this, arguments) : undefined;
+			};
+		};
+		try {
+			hook("start_date", (start) =>
+				report.set_filter_value("end_date", frappe.datetime.add_days(start, MAX_RANGE_DAYS)),
+			);
+			hook("end_date", (start, end) =>
+				report.set_filter_value("start_date", frappe.datetime.add_days(end, -MAX_RANGE_DAYS)),
+			);
+		} catch (e) {
+			console.warn("[MAS date range]", e);
+		}
+	}
+
 	function addGreenhouseGroupBy(settings) {
 		if (!(frappe.boot && frappe.boot.upande_ta_group_by_greenhouse)) return;
 		const groupBy = settings.filters.find((df) => df && df.fieldname === "group_by");
@@ -1733,6 +1771,7 @@ frappe.provide("frappe.views");
 				applyPayrollOnCompanyChange(this);
 				applyPayrollOnOpen(this);
 				ensureYearOnModeChange(this);
+				clampDateRange(this);
 				ensureYear(this);
 				refreshStalePayrollPeriod(this);
 			}
